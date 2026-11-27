@@ -186,7 +186,7 @@ def list_creative_assets(request: ToolRequest, request_id: str | None) -> dict:
 # ── Organic insights ─────────────────────────────────────────────────────────
 
 DEFAULT_POST_HOUR = 19
-WINDOW_HOURS = (18, 19, 20)
+WINDOW_HOURS = (19, 20)
 MIN_PEAK_LIFT = 0.10
 
 
@@ -246,13 +246,13 @@ def _recommend(by_hour: dict[int, int] | None) -> tuple[str, str]:
         return default, f"No audience-by-hour data available; defaulting to {default} Pacific."
     counts = {hour: by_hour.get(hour) for hour in WINDOW_HOURS}
     if any(value is None for value in counts.values()):
-        return default, f"Audience data does not cover hours 18-20 Pacific; defaulting to {default}."
+        return default, f"Audience data does not cover hours 19-20 Pacific; defaulting to {default}."
     best = max(WINDOW_HOURS, key=lambda hour: (counts[hour], hour == DEFAULT_POST_HOUR))
     baseline = counts[DEFAULT_POST_HOUR]
     if best != DEFAULT_POST_HOUR and counts[best] > 0 and counts[best] >= baseline * (1 + MIN_PEAK_LIFT):
         return f"{best:02d}:00", (f"{best:02d}:00 Pacific has {counts[best]} followers online, "
                                   f"at least 10% above {default} ({baseline}).")
-    return default, f"No hour in 18-20 Pacific beats {default} by 10%; keeping {default}."
+    return default, f"No hour in 19-20 Pacific beats {default} by 10%; keeping {default}."
 
 
 def get_organic_insights(request: ToolRequest, request_id: str | None) -> dict:

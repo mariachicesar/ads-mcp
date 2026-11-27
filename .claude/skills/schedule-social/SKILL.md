@@ -31,10 +31,10 @@ Call `social_find_new_videos(business_key="el-cuis")` (server `social`).
 - A candidate's `missingPlatforms` lists the platforms still to schedule (a failed platform from an earlier run is re-offered). Only dry-run those.
 
 ### 3. Best weekday hour
-Call `meta_ads_get_organic_insights(business_key="el-cuis")`. Use `recommendedWeekdayTime` ("HH:00", inside 18:00-21:00) for weekdays; note `recommendationReason`. Also note which hooks, topics and cities got reach and saves. If missing or errored, use the default (19:00) and say so.
+Call `meta_ads_get_organic_insights(business_key="el-cuis")`. Use `recommendedWeekdayTime` ("HH:00", inside the profile weekdayWindow, 19:00-21:00) for the weekday slots (Tue and Thu only); note `recommendationReason`. Also note which hooks, topics and cities got reach and saves. If missing or errored, use the default (19:00) and say so.
 
 ### 4. Slots
-Call `social_next_open_slots(business_key="el-cuis", weekday_time=<recommendedWeekdayTime>)`. Assign candidates oldest-first to slots in order. Extra candidates wait for the next run (say so). Fewer candidates than slots is fine; leave slots empty.
+Call `social_next_open_slots(business_key="el-cuis", weekday_time=<recommendedWeekdayTime>)`. Shuffle the candidates into a random order, then assign them to slots in order (Tue/Thu evenings, Sat/Sun 10:00 and 17:00). Show the shuffled order in the preview. Extra candidates wait for the next run (say so). Fewer candidates than slots is fine; leave slots empty.
 
 ### 5. Demand data (last ~4 weeks)
 Pull, each independently skippable:

@@ -7,6 +7,18 @@ from datetime import datetime, time, timedelta, timezone
 from shared.scheduling import SCHEDULE_TZ
 
 TAKEN_WINDOW = timedelta(minutes=30)
+DAY_NAMES = ("Mon", "Tue", "Wed", "Thu", "Fri", "Sat", "Sun")
+
+
+def _weekday_days(cfg: dict) -> set[int]:
+    names = cfg.get("weekdayDays", DAY_NAMES[:5])
+    try:
+        days = {DAY_NAMES.index(name) for name in names}
+    except ValueError:
+        raise ValueError(f"weekdayDays {names!r} must use Mon-Fri.") from None
+    if any(day >= 5 for day in days):
+        raise ValueError(f"weekdayDays {names!r} must use Mon-Fri.")
+    return days
 
 
 def _hhmm(value: str) -> time:
@@ -33,13 +45,20 @@ def open_slots(profile: dict, *, now: datetime, taken: list[datetime], weekday_t
     cfg = profile["slots"]
     weekday = _weekday_time(cfg, weekday_time)
     weekend = [_hhmm(v) for v in cfg["weekend"]]
+    weekday_days = _weekday_days(cfg)
     earliest = now + timedelta(minutes=cfg["minLeadMinutes"])
     latest = now + timedelta(days=cfg["horizonDays"])
     today = now.astimezone(SCHEDULE_TZ).date()
     slots: list[datetime] = []
     for offset in range(cfg["horizonDays"] + 1):
         day = today + timedelta(days=offset)
-        for t in ([weekday] if day.weekday() < 5 else weekend):
+        if day.weekday() >= 5:
+            times = weekend
+        elif day.weekday() in weekday_days:
+            times = [weekday]
+        else:
+            times = []
+        for t in times:
             slot = datetime.combine(day, t, tzinfo=SCHEDULE_TZ).astimezone(timezone.utc)
             if earliest <= slot <= latest and all(abs(slot - other) >= TAKEN_WINDOW for other in taken):
                 slots.append(slot)

@@ -23,14 +23,18 @@
     "#mariachielcuis"
   ],
   "slots": {
+    "weekdayDays": [
+      "Tue",
+      "Thu"
+    ],
     "weekdayWindow": [
-      "18:00",
+      "19:00",
       "21:00"
     ],
     "weekdayDefault": "19:00",
     "weekend": [
       "10:00",
-      "15:00"
+      "17:00"
     ],
     "horizonDays": 7,
     "minLeadMinutes": 60

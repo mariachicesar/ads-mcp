@@ -50,3 +50,18 @@ def test_taken_slot_excluded(profile):
     assert "Wed 19:00" not in near
     edge = _local(open_slots(profile, now=NOW, taken=[wed + timedelta(minutes=30)]))
     assert "Wed 19:00" in edge
+
+
+def test_weekday_days_limit_weekday_slots(profile):
+    custom = {**profile, "slots": {**profile["slots"], "weekdayDays": ["Tue", "Thu"],
+                                   "weekdayWindow": ["19:00", "21:00"], "weekend": ["10:00", "17:00"]}}
+    assert _local(open_slots(custom, now=NOW, taken=[])) == [
+        "Tue 19:00", "Thu 19:00", "Sat 10:00", "Sat 17:00", "Sun 10:00", "Sun 17:00",
+    ]
+
+
+@pytest.mark.parametrize("bad", [["Sat"], ["Tues"]])
+def test_weekday_days_rejects_bad_names(profile, bad):
+    custom = {**profile, "slots": {**profile["slots"], "weekdayDays": bad}}
+    with pytest.raises(ValueError):
+        open_slots(custom, now=NOW, taken=[])
