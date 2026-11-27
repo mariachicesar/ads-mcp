@@ -36,7 +36,7 @@
       "10:00",
       "17:00"
     ],
-    "horizonDays": 7,
+    "horizonDays": 28,
     "minLeadMinutes": 60
   },
   "platforms": [
