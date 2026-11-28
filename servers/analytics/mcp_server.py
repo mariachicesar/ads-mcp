@@ -23,7 +23,7 @@ from pydantic import Field
 
 from shared.errors import AdsMcpError
 from shared.models import ToolRequest
-from tools.read import get_traffic_overview, get_top_pages
+from tools.read import get_page_city_performance, get_top_pages, get_traffic_overview
 from tools.write import create_key_event, link_google_ads
 
 mcp = FastMCP(
@@ -71,6 +71,30 @@ def analytics_get_top_pages(
     """Get top landing pages ranked by sessions, with conversions and bounce rate."""
     req = ToolRequest(businessKey=business_key, payload={"dateRange": date_range, "limit": limit})
     return get_top_pages(req, request_id=None)
+
+
+@mcp.tool()
+def analytics_get_page_city_performance(
+    business_key: Annotated[str, Field(description="Business key for any onboarded client, e.g. 'rnr-electrician', 'gq-painting', 'el-cuis' — not limited to these examples.")],
+    date_range: Annotated[str, Field(description="Date range: LAST_7_DAYS, LAST_28_DAYS, LAST_30_DAYS, LAST_90_DAYS. Ignored when start_date and end_date are set.")] = "LAST_30_DAYS",
+    start_date: Annotated[str | None, Field(description="Custom start date YYYY-MM-DD (with end_date).")] = None,
+    end_date: Annotated[str | None, Field(description="Custom end date YYYY-MM-DD (with start_date).")] = None,
+    page: Annotated[str | None, Field(description="Page path to filter on, e.g. '/book'. End with '*' for a prefix ('/mariachi/*').")] = None,
+    page_match: Annotated[str | None, Field(description="Override match: 'exact', 'prefix', or 'contains' (contains catches /en/ and es versions together).")] = None,
+    page_dimension: Annotated[str, Field(description="'landingPage' (sessions that started on the page; default) or 'pagePath' (any pageview)")] = "landingPage",
+    cities: Annotated[list[str] | None, Field(description="Cities counted as LA-area. Default: Los Angeles plus the confirmed service cities.")] = None,
+) -> dict:
+    """Read-only GA4 sessions and conversions per page, split into LA-area cities vs everywhere else.
+
+    The booking check for SEO changes: did a page bring more LA-area visits and bookings?
+    """
+    payload = {"dateRange": date_range, "pageDimension": page_dimension}
+    for key, value in (("startDate", start_date), ("endDate", end_date), ("page", page),
+                       ("pageMatch", page_match), ("cities", cities)):
+        if value is not None:
+            payload[key] = value
+    req = ToolRequest(businessKey=business_key, payload=payload)
+    return _run_tool("analytics_get_page_city_performance", lambda: get_page_city_performance(req, request_id=None))
 
 
 @mcp.tool()

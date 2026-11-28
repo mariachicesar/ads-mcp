@@ -11,6 +11,7 @@ from fastapi.responses import JSONResponse
 from shared.auth import SignedRequestMiddleware
 from shared.errors import AdsMcpError
 from shared.models import ToolRequest
+from tools.read import compare_periods as _compare_periods
 from tools.read import get_search_performance as _get_search_performance
 
 app = FastAPI(title="Search Console MCP", version="0.1.0")
@@ -50,6 +51,11 @@ def health() -> dict:
 @app.post("/tools/get_search_performance")
 def get_search_performance(request: ToolRequest, http_request: Request) -> dict:
     return _get_search_performance(request, request_id=getattr(http_request.state, "request_id", None))
+
+
+@app.post("/tools/compare_periods")
+def compare_periods(request: ToolRequest, http_request: Request) -> dict:
+    return _compare_periods(request, request_id=getattr(http_request.state, "request_id", None))
 
 
 if __name__ == "__main__":

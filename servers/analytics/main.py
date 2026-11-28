@@ -13,6 +13,7 @@ from shared.errors import AdsMcpError
 from shared.models import ToolRequest
 from tools.read import get_traffic_overview as _get_traffic_overview
 from tools.read import get_top_pages as _get_top_pages
+from tools.read import get_page_city_performance as _get_page_city_performance
 
 app = FastAPI(title="GA4 MCP", version="0.1.0")
 app.add_middleware(SignedRequestMiddleware, service_name="analytics")
@@ -56,6 +57,11 @@ def get_traffic_overview(request: ToolRequest, http_request: Request) -> dict:
 @app.post("/tools/get_top_pages")
 def get_top_pages(request: ToolRequest, http_request: Request) -> dict:
     return _get_top_pages(request, request_id=getattr(http_request.state, "request_id", None))
+
+
+@app.post("/tools/get_page_city_performance")
+def get_page_city_performance(request: ToolRequest, http_request: Request) -> dict:
+    return _get_page_city_performance(request, request_id=getattr(http_request.state, "request_id", None))
 
 
 if __name__ == "__main__":
