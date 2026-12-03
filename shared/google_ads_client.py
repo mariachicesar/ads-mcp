@@ -905,7 +905,7 @@ def get_ad_group_keywords_snapshot(
         FROM ad_group_criterion
         WHERE campaign.name = '{_escape_gaql_string(campaign_name)}'
           AND ad_group.name = '{_escape_gaql_string(ad_group_name)}'
-          AND ad_group_criterion.type_ = 'KEYWORD'
+          AND ad_group_criterion.type = 'KEYWORD'
           AND ad_group_criterion.negative = false
           AND ad_group_criterion.status != 'REMOVED'
     """
