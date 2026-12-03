@@ -14,7 +14,7 @@ configs (Claude Desktop, Claude Code) must not contain credentials.
 | What | Where |
 |------|-------|
 | Per-client, per-platform credentials | Secrets Manager `/ads-mcp/{business_key}/{platform}/config` (region `us-east-1`) |
-| Platforms | `google-ads`, `analytics`, `search-console`, `gbp`, `meta-ads`, `tiktok`, `youtube` |
+| Platforms | `google-ads`, `analytics`, `search-console`, `gbp`, `meta-ads`, `tiktok`, `youtube`, `calendar` |
 | Business keys | `rnr-electrician`, `gq-painting`, `el-cuis` (see `clients/*.json`) |
 | Local AWS access (for local servers) | `~/.aws/credentials` and `~/.aws/config` (`region = us-east-1`) |
 | EC2 AWS access | IAM role on the instance (`secretsmanager:GetSecretValue`) |
@@ -22,6 +22,13 @@ configs (Claude Desktop, Claude Code) must not contain credentials.
 The Google `refresh_token` in Secrets Manager carries the scopes
 `adwords`, `analytics.readonly`, `webmasters.readonly`, `business.manage`,
 `userinfo.email`, `openid`. One token serves Ads, GA4, Search Console and GBP.
+
+The `calendar` secret (`/ads-mcp/el-cuis/calendar/config`: `client_id`, `client_secret`,
+`refresh_token`, `calendar_id`) is separate on purpose. Its token has only the
+`calendar.readonly` scope, so `analytics_get_bookings_by_lead_source` can never write to the
+bookings calendar. Create or refresh it with `scripts/calendar-auth.py --business-key el-cuis`
+(sign in with the Google account that owns the calendar). Never reuse the website's calendar
+token here: that one can write.
 
 ### Rules
 

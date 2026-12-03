@@ -23,6 +23,7 @@ from pydantic import Field
 
 from shared.errors import AdsMcpError
 from shared.models import ToolRequest
+from tools.bookings import get_bookings_by_lead_source
 from tools.read import get_page_city_performance, get_top_pages, get_traffic_overview
 from tools.write import create_key_event, link_google_ads
 
@@ -32,6 +33,7 @@ mcp = FastMCP(
         "Tools for viewing GA4 website analytics. "
         "Requires ga4_property_id in the business config (local-dev-config.json or Secrets Manager). "
         "business_key identifies any onboarded client (see clients/*.json) — not limited to a fixed list. "
+        "analytics_get_bookings_by_lead_source reads the business's bookings calendar (read-only; it never creates or changes events). "
         "Write tools (key events, Google Ads link) always run dry_run=true first and need explicit user approval before dry_run=false. "
     ),
 )
@@ -95,6 +97,23 @@ def analytics_get_page_city_performance(
             payload[key] = value
     req = ToolRequest(businessKey=business_key, payload=payload)
     return _run_tool("analytics_get_page_city_performance", lambda: get_page_city_performance(req, request_id=None))
+
+
+@mcp.tool()
+def analytics_get_bookings_by_lead_source(
+    business_key: Annotated[str, Field(description="Business key, e.g. 'el-cuis'. Needs a calendar config in Secrets Manager (/ads-mcp/{business_key}/calendar/config).")],
+    month: Annotated[str | None, Field(description="Month YYYY-MM in Los Angeles time, e.g. '2026-11'. Default: last month.")] = None,
+) -> dict:
+    """Read-only: confirmed bookings in a month, counted by lead source, from the bookings calendar.
+
+    Counts every 'Booking confirmed —' event (Stripe, Zelle and phone bookings from /admin)
+    by the month it was booked, with deposits and booked value per lead source. Bookings
+    without a 'Lead source:' line show as 'unknown'. Holds still awaiting a deposit are
+    listed separately. Never creates, changes or deletes calendar events.
+    """
+    payload = {"month": month} if month else {}
+    req = ToolRequest(businessKey=business_key, payload=payload)
+    return _run_tool("analytics_get_bookings_by_lead_source", lambda: get_bookings_by_lead_source(req, request_id=None))
 
 
 @mcp.tool()
