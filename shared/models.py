@@ -39,6 +39,7 @@ KNOWN_PLATFORMS: tuple[str, ...] = (
     "gbp",
     "meta-ads",
     "youtube",
+    "calendar",
 )
 
 

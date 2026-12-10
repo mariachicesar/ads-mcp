@@ -33,12 +33,94 @@ if str(ROOT) not in sys.path:
 READONLY_SCOPE = "https://www.googleapis.com/auth/calendar.readonly"
 DEFAULT_CALENDAR_NAME = "Mariachi El Cuis — Bookings"
 
+# The website's OAuth client only accepts this exact redirect URI (it is
+# registered in Cloud Console for mariachi-cuis scripts/google-calendar-auth.mjs).
+# Google rejects `localhost` here; the loopback IP literal is required.
+REDIRECT_PORT = 53682
+REDIRECT_URI = f"http://127.0.0.1:{REDIRECT_PORT}/oauth2callback"
+
+
+def _sign_in(client_id: str, client_secret: str, redirect_file: str | None = None):
+    """Browser sign-in on the fixed loopback redirect; returns Credentials."""
+    import webbrowser
+    from http.server import BaseHTTPRequestHandler, HTTPServer
+    from urllib.parse import parse_qs, urlparse
+
+    from google_auth_oauthlib.flow import Flow
+
+    flow = Flow.from_client_config(
+        {
+            "installed": {
+                "client_id": client_id,
+                "client_secret": client_secret,
+                "redirect_uris": [REDIRECT_URI],
+                "auth_uri": "https://accounts.google.com/o/oauth2/auth",
+                "token_uri": "https://oauth2.googleapis.com/token",
+            }
+        },
+        scopes=[READONLY_SCOPE],
+        redirect_uri=REDIRECT_URI,
+    )
+    auth_url, state = flow.authorization_url(access_type="offline", prompt="consent")
+
+    result: dict[str, str] = {}
+
+    class Handler(BaseHTTPRequestHandler):
+        def do_GET(self):  # noqa: N802
+            query = parse_qs(urlparse(self.path).query)
+            result.update({k: v[0] for k, v in query.items()})
+            self.send_response(200)
+            self.send_header("Content-Type", "text/plain; charset=utf-8")
+            self.end_headers()
+            self.wfile.write(b"You can close this tab and return to the terminal.")
+
+        def log_message(self, *args):  # keep the code out of the terminal
+            pass
+
+    print("Sign in with the Google account that owns the bookings calendar.")
+    print("Google will ask for permission to *see* your calendars (read only).")
+    print(f"AUTH_URL {auth_url}", flush=True)
+
+    if redirect_file:
+        # Windows can reserve the redirect port (Hyper-V/WinNAT excluded port
+        # ranges), so nothing can listen on it. Then the browser lands on a
+        # "can't connect" page whose URL still carries the one-time code:
+        # write that URL to redirect_file and the sign-in finishes from it.
+        import time
+
+        print(f"Waiting for the redirect URL in {redirect_file} ...", flush=True)
+        path = Path(redirect_file)
+        deadline = time.time() + 600
+        while time.time() < deadline:
+            if path.exists() and path.read_text(encoding="utf-8").strip():
+                url = path.read_text(encoding="utf-8").strip()
+                path.unlink()
+                result.update({k: v[0] for k, v in parse_qs(urlparse(url).query).items()})
+                break
+            time.sleep(1)
+        else:
+            raise SystemExit("Timed out waiting for the redirect URL.")
+    else:
+        server = HTTPServer(("127.0.0.1", REDIRECT_PORT), Handler)
+        webbrowser.open(auth_url)
+        while "code" not in result and "error" not in result:
+            server.handle_request()
+        server.server_close()
+
+    if "error" in result:
+        raise SystemExit(f"Sign-in failed: {result['error']}")
+    if result.get("state") != state:
+        raise SystemExit("Sign-in failed: state mismatch.")
+    flow.fetch_token(code=result["code"])
+    return flow.credentials
+
 
 def main() -> int:
     parser = argparse.ArgumentParser(description=__doc__.splitlines()[0])
     parser.add_argument("--business-key", required=True)
     parser.add_argument("--calendar-id", help="Calendar ID; default: find by name")
     parser.add_argument("--calendar-name", default=DEFAULT_CALENDAR_NAME)
+    parser.add_argument("--redirect-file", help="Read the browser's redirect URL from this file instead of listening on the redirect port")
     parser.add_argument("--dry-run", action="store_true", help="Sign in and find the calendar, but don't write the secret")
     args = parser.parse_args()
 
@@ -49,23 +131,8 @@ def main() -> int:
         return 1
 
     from google.auth.transport.requests import AuthorizedSession
-    from google_auth_oauthlib.flow import InstalledAppFlow
 
-    flow = InstalledAppFlow.from_client_config(
-        {
-            "installed": {
-                "client_id": client_id,
-                "client_secret": client_secret,
-                "redirect_uris": ["http://127.0.0.1"],
-                "auth_uri": "https://accounts.google.com/o/oauth2/auth",
-                "token_uri": "https://oauth2.googleapis.com/token",
-            }
-        },
-        scopes=[READONLY_SCOPE],
-    )
-    print("Opening your browser. Sign in with the Google account that owns the bookings calendar.")
-    print("Google will ask for permission to *see* your calendars (read only).")
-    creds = flow.run_local_server(host="127.0.0.1", port=0, access_type="offline", prompt="consent")
+    creds = _sign_in(client_id, client_secret, args.redirect_file)
 
     granted = set(creds.scopes or [])
     if granted != {READONLY_SCOPE}:
