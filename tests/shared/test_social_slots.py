@@ -65,3 +65,21 @@ def test_weekday_days_rejects_bad_names(profile, bad):
     custom = {**profile, "slots": {**profile["slots"], "weekdayDays": bad}}
     with pytest.raises(ValueError):
         open_slots(custom, now=NOW, taken=[])
+
+
+def test_weekend_days_limits_weekend_slots():
+    profile = {"slots": {"weekdayDays": ["Mon", "Wed", "Fri"], "weekdayWindow": ["17:00", "20:00"],
+                         "weekdayDefault": "18:00", "weekend": ["10:00"], "weekendDays": ["Sat"],
+                         "horizonDays": 14, "minLeadMinutes": 60}}
+    now = datetime(2026, 12, 28, 16, 0, tzinfo=timezone.utc)  # Monday 08:00 PST
+    slots = open_slots(profile, now=now, taken=[])
+    days = [s.astimezone(SCHEDULE_TZ).strftime("%a %H:%M") for s in slots]
+    assert "Sun 10:00" not in days and "Sat 10:00" in days and "Mon 18:00" in days
+    assert len(slots) == 8  # Mon Wed Fri Sat, two weeks
+
+
+def test_weekend_days_rejects_weekday_name():
+    profile = {"slots": {"weekdayDefault": "18:00", "weekdayWindow": ["17:00", "20:00"], "weekend": ["10:00"],
+                         "weekendDays": ["Fri"], "horizonDays": 7, "minLeadMinutes": 60}}
+    with pytest.raises(ValueError, match="weekendDays"):
+        open_slots(profile, now=datetime(2026, 12, 28, 16, 0, tzinfo=timezone.utc), taken=[])
