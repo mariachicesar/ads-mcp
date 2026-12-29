@@ -191,3 +191,48 @@ def test_save_groups_reuses_derived_key_of_its_own_log_record(env):
 def test_save_groups_writes_nothing_to_s3(env, fake_s3):
     _save(env, [("Panel", [env["photos"][0]], None)])
     assert fake_s3.puts == []
+
+
+def test_save_groups_refuses_merging_two_scheduled_jobs(env):
+    a, b, c = env["photos"]
+    _log(env, "job-20260101-0000", a)
+    _log(env, "job-20260102-0000", c)
+    _save(env, [("One", [a], "job-20260101-0000")])
+    before = _manifest(env)
+    with pytest.raises(AdsMcpError, match="already scheduled as job-20260102-0000"):
+        _save(env, [("Merged", [a, c], None)])
+    assert _manifest(env) == before
+
+
+def test_save_groups_rejects_photo_in_a_subfolder(env):
+    sub = env["folder"] / "old"
+    sub.mkdir()
+    photo = sub / "nested.jpg"
+    photo.write_bytes(b"nested")
+    with pytest.raises(AdsMcpError, match="Ready folder"):
+        _save(env, [("X", [photo], None)])
+    assert not (env["folder"] / "_jobs.json").exists()
+
+
+@pytest.mark.parametrize("key", ["panel", "job-2026-0425", "job-20260425-0029x", "job-20260425-0029\n"])
+def test_save_groups_rejects_badly_formed_job_key(env, key):
+    with pytest.raises(AdsMcpError, match="jobKey") as exc:
+        _save(env, [("X", [env["photos"][0]], key)])
+    assert exc.value.error_code == "REQUEST_INVALID"
+
+
+def test_save_groups_rejects_key_of_an_unrelated_manifest_job(env):
+    a, b, c = env["photos"]
+    _save(env, [("One", [a], "job-20260101-0000")])
+    before = _manifest(env)
+    with pytest.raises(AdsMcpError, match="job-20260101-0000 belongs to another job"):
+        _save(env, [("Two", [c], "job-20260101-0000")])
+    assert _manifest(env) == before
+
+
+def test_save_groups_rejects_key_of_an_unrelated_log_record(env):
+    a, b, c = env["photos"]
+    _log(env, "job-20260101-0000", a)
+    with pytest.raises(AdsMcpError, match="job-20260101-0000 belongs to another job"):
+        _save(env, [("Two", [c], "job-20260101-0000")])
+    assert not (env["folder"] / "_jobs.json").exists()

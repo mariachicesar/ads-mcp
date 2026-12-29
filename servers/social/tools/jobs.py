@@ -6,6 +6,7 @@ Saving writes the Ready folder's manifest only; the queue and the posting log ar
 from __future__ import annotations
 
 import os
+import re
 from datetime import datetime, timedelta
 from typing import Any
 
@@ -13,6 +14,8 @@ from shared import photo_jobs, scheduling, social_ledger
 from shared.models import ToolRequest
 from shared.responses import build_success_response
 from tools.read import SERVICE_NAME, _live_queue, _profile
+
+_JOB_KEY = re.compile(r"job-\d{8}-\d{4}")
 
 
 def _photo_profile(business_key: str, tool: str) -> dict[str, Any]:
@@ -47,8 +50,8 @@ def _photo(path: Any, folder: str, tool: str) -> tuple[str, datetime]:
     if not isinstance(path, str) or not path.strip():
         raise scheduling.invalid("every file must be a path.", tool)
     root, real = _resolved(folder), _resolved(path)
-    if not real.startswith(os.path.join(root, "")):
-        raise scheduling.invalid(f"{path} is not inside the Ready folder {folder}.", tool)
+    if os.path.dirname(real) != root:  # the scan does not look into subfolders
+        raise scheduling.invalid(f"{path} is not directly in the Ready folder {folder}.", tool)
     if not os.path.isfile(path) or not path.lower().endswith(photo_jobs.IMAGE_EXTENSIONS):
         raise scheduling.invalid(f"{path} is not an existing image file.", tool)
     return scheduling.sha256_file(path), photo_jobs.capture_time(path)[0]
@@ -65,8 +68,8 @@ def _read_groups(payload: dict[str, Any], folder: str, tool: str) -> tuple[list[
         if not job.get("files"):
             raise scheduling.invalid(f"job {title!r} has no files.", tool)
         given = job.get("jobKey")
-        if given is not None and not isinstance(given, str):
-            raise scheduling.invalid("jobKey must be text.", tool)
+        if given and not (isinstance(given, str) and _JOB_KEY.fullmatch(given)):
+            raise scheduling.invalid(f"jobKey {given!r} is not of the form job-YYYYMMDD-HHMM.", tool)
         if given and any(g["given"] == given for g in groups):
             raise scheduling.invalid(f"jobKey {given} is used by more than one job.", tool)
         photos = dict(_photo(path, folder, tool) for path in job["files"])  # identical copies count once
@@ -104,6 +107,21 @@ def _assign_keys(groups: list[dict[str, Any]], manifest_jobs: dict[str, Any], re
         group["key"] = key
 
 
+def _check_keys(groups: list[dict[str, Any]], manifest_jobs: dict[str, Any], records: dict[str, Any],
+                tool: str) -> None:
+    """Refuse keys that would take over another job or post a logged photo again."""
+    for group in groups:
+        key, shas = group["key"], set(group["shas"])
+        if group["given"] and (key in manifest_jobs or key in records):
+            held = {*manifest_jobs.get(key, {}).get("shas", ()), *records.get(key, {}).get("files", ())}
+            if not shas & held:
+                raise scheduling.invalid(f"jobKey {key} belongs to another job.", tool)
+        for sha in group["shas"]:
+            logged = [k for k, record in records.items() if sha in record.get("files", ())]
+            if logged and key not in logged:
+                raise scheduling.invalid(f"a photo in job {group['title']!r} is already scheduled as {logged[0]}.", tool)
+
+
 def save_job_groups(request: ToolRequest, request_id: str | None) -> dict:
     tool = "social_save_job_groups"
     folder = _photo_profile(request.businessKey, tool)["readyFolder"]
@@ -116,10 +134,7 @@ def save_job_groups(request: ToolRequest, request_id: str | None) -> dict:
     manifest_jobs = manifest.setdefault("jobs", {})
     _assign_keys(groups, manifest_jobs, records)
 
-    for group in groups:
-        logged = [k for sha in group["shas"] for k, record in records.items() if sha in record.get("files", ())]
-        if logged and group["key"] not in logged:
-            raise scheduling.invalid(f"a photo in job {group['title']!r} is already scheduled as {logged[0]}.", tool)
+    _check_keys(groups, manifest_jobs, records, tool)
 
     grouped = {sha for group in groups for sha in group["shas"]}
     moved = grouped | set(dropped)
