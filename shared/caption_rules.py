@@ -3,6 +3,7 @@ from __future__ import annotations
 import os
 import re
 import unicodedata
+from urllib.parse import urlsplit
 
 from shared.responses import build_rule_check
 
@@ -73,6 +74,35 @@ def check_hook(profile: dict, text: str | None) -> dict:
     else:
         hook_ok, hook_fail = True, ""
     return _check("caption-hook", hook_ok, "Caption hook is valid.", hook_fail)
+
+
+def check_site_url(profile: dict, url: str | None) -> dict:
+    """The "site-link" rule: an https:// URL on the business website (bare or www. host)."""
+    domain = profile.get("websiteDomain", "")
+    try:
+        parts = urlsplit(url or "")
+        host = parts.hostname
+    except ValueError:  # malformed URL, e.g. an unclosed "["
+        parts, host = None, None
+    ok = bool(domain) and host in (domain.lower(), "www." + domain.lower()) and parts.scheme == "https"
+    return _check("site-link", ok, "Link is an https link to the business site.",
+                  f"Link must be an https:// URL on {domain}; got {url!r}.")
+
+
+def check_job_city(profile: dict, job_city: str | None) -> dict:
+    """The "job-city" rule: a job's city, when given, is one of the service cities."""
+    cities = profile.get("serviceCities", [])
+    ok = not job_city or _normalize(job_city) in {_normalize(c) for c in cities}
+    return _check("job-city", ok, "Job city is in the service area.",
+                  f"Job city {job_city!r} is not a service city: " + ", ".join(cities) + ".")
+
+
+def check_blocked_cities(profile: dict, text: str | None) -> dict:
+    """The "blocked-city" rule: the text names none of the profile's blockedCities."""
+    norm = _normalize(text or "")
+    found = [c for c in profile.get("blockedCities", []) if _normalize(c) in norm]
+    return _check("blocked-city", not found, "Text names no blocked city.",
+                  "Text names a blocked city: " + ", ".join(found) + ".")
 
 
 def check_caption(profile: dict, caption: str | None) -> list[dict]:

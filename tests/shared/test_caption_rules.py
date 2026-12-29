@@ -1,5 +1,6 @@
 import pytest
 
+from shared import caption_rules
 from shared.caption_rules import check_caption
 from tests.social_fixtures import GOOD
 
@@ -90,3 +91,33 @@ def test_looks_like_phone_ignores_plain_numbers(text):
     from shared.caption_rules import looks_like_phone
 
     assert not looks_like_phone(text)
+
+
+# --- job rules ---
+RNR = {"websiteDomain": "rnrelectrician.com", "serviceCities": ["Los Angeles", "San Fernando Valley"],
+       "blockedCities": ["Pasadena", "Downtown LA"]}
+
+
+@pytest.mark.parametrize("url,ok", [
+    ("https://www.rnrelectrician.com/services/ev-charger-installation?utm_source=gbp", True),
+    ("https://rnrelectrician.com/", True),
+    ("http://www.rnrelectrician.com/", False),
+    ("https://rnrelectrician.com.evil.io/", False),
+    ("https://mariachielcuis.com/", False),
+    ("https://[rnrelectrician.com/", False),
+    (None, False)])
+def test_check_site_url(url, ok):
+    assert caption_rules.check_site_url(RNR, url)["passed"] is ok
+
+
+@pytest.mark.parametrize("city,ok", [(None, True), ("", True), ("los angeles", True),
+                                     ("San  Fernando Valley", True), ("Pasadena", False)])
+def test_check_job_city(city, ok):
+    assert caption_rules.check_job_city(RNR, city)["passed"] is ok
+
+
+def test_check_blocked_cities():
+    bad = caption_rules.check_blocked_cities(RNR, "Panel upgrade in pasadena today")
+    assert not bad["passed"] and bad["severity"] == "blocking" and "Pasadena" in bad["message"]
+    assert caption_rules.check_blocked_cities(RNR, "Panel upgrade in Los Angeles")["passed"]
+    assert caption_rules.check_blocked_cities({"serviceCities": []}, "Pasadena")["passed"]   # no list = no rule

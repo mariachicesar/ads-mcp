@@ -88,8 +88,12 @@ def _may_replace(existing: dict[str, Any] | None, state: str, expected_ref: str 
 
 
 def mark(business_key: str, *, song_key: str, sha256: str, platform: str, state: str,
-         scheduled_at: str | None, ref: str | None, expected_ref: str | None = None) -> bool:
-    """Record a platform's state for a song; returns False if a guard kept the stored record."""
+         scheduled_at: str | None, ref: str | None, expected_ref: str | None = None,
+         extra_files: tuple[str, ...] = ()) -> bool:
+    """Record a platform's state for a song; returns False if a guard kept the stored record.
+
+    extra_files are further hashes belonging to the same record (the other photos of a job).
+    """
     if state not in STATES:
         raise ValueError(f"Unknown ledger state {state!r}.")
     if platform not in PLATFORMS:
@@ -100,8 +104,9 @@ def mark(business_key: str, *, song_key: str, sha256: str, platform: str, state:
         song = data["songs"].setdefault(song_key, {"files": [], "platforms": {}})
         if not _may_replace(song["platforms"].get(platform), state, expected_ref):
             return False
-        if sha256 not in song["files"]:
-            song["files"].append(sha256)
+        for file_hash in (sha256, *extra_files):
+            if file_hash not in song["files"]:
+                song["files"].append(file_hash)
         song["platforms"][platform] = {
             "state": state, "scheduledAt": scheduled_at, "sha256": sha256, "ref": ref,
             "updatedAt": datetime.now(timezone.utc).strftime("%Y-%m-%dT%H:%M:%SZ"),
@@ -118,28 +123,30 @@ def mark(business_key: str, *, song_key: str, sha256: str, platform: str, state:
 
 def run_and_mark(business_key: str, *, enabled: bool, file_path: str, sha256: str, platform: str,
                  scheduled_at: str, call: Callable[[], dict[str, Any]],
-                 ref_of: Callable[[dict[str, Any]], str | None]) -> dict[str, Any]:
+                 ref_of: Callable[[dict[str, Any]], str | None], key: str | None = None,
+                 extra_files: tuple[str, ...] = ()) -> dict[str, Any]:
     """Run a schedule call, logging queued on success and failed (then re-raising) on error.
 
     The log is best effort: once the platform call succeeded, a log failure must not fail the tool
     (that would invite a double post), so it is reported as `ledgerWarning`. If the platform call
-    fails, the original error is always the one re-raised.
+    fails, the original error is always the one re-raised. `key` replaces the song key derived
+    from the file name; `extra_files` are logged with the record.
     """
     if not enabled:
         return call()
-    key = song_key(os.path.basename(file_path))
+    key = key or song_key(os.path.basename(file_path))
     try:
         result = call()
     except Exception:
         try:
             mark(business_key, song_key=key, sha256=sha256, platform=platform, state="failed",
-                 scheduled_at=scheduled_at, ref=None)
+                 scheduled_at=scheduled_at, ref=None, extra_files=extra_files)
         except Exception:  # noqa: BLE001 - never mask the platform error
             log.exception("Could not record failed %s post in the posting log", platform)
         raise
     try:
         mark(business_key, song_key=key, sha256=sha256, platform=platform, state="queued",
-             scheduled_at=scheduled_at, ref=ref_of(result))
+             scheduled_at=scheduled_at, ref=ref_of(result), extra_files=extra_files)
     except Exception as exc:  # noqa: BLE001
         log.exception("Could not record queued %s post in the posting log", platform)
         return {**result, "ledgerWarning": f"Post was scheduled but the posting log was not updated: {exc}"}
