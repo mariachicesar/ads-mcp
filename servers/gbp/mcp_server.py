@@ -730,6 +730,33 @@ def gbp_schedule_social_post(
 
 
 @mcp.tool()
+def gbp_schedule_photo_post(
+    business_key: Annotated[str, Field(description="Business key, e.g. 'rnr-electrician'")],
+    file_path: Annotated[str, Field(description="Local .jpg/.jpeg/.png cover photo; it becomes the post photo")],
+    job_key: Annotated[str, Field(description="Job id, job-YYYYMMDD-HHMM")],
+    scheduled_time: Annotated[str, Field(description="Post time, ISO 8601; naive = America/Los_Angeles. 10 minutes to 75 days from now")],
+    summary: Annotated[str, Field(description="Post text: a hook as the first line, NO phone number (the Call button dials it). At most 1,500 characters including the link line")],
+    link: Annotated[str, Field(description="https:// page on the business website, added as a 'Learn more:' line")],
+    job_files: Annotated[list[str] | None, Field(description="Every photo path of this job, so all are logged as posted; default just the cover")] = None,
+    job_city: Annotated[str | None, Field(description="City of the job; must be one of the profile's service cities")] = None,
+    approval_id: _APPROVAL = None,
+) -> dict:
+    """Schedule a Google Business Profile photo post for a job (photo + Call button) via the S3 queue.
+
+    The dry run prepares the photo locally and returns photoPath: show it to the user.
+    IMPORTANT: Call without approval_id first and show the dry-run preview.
+    Only call again with approval_id after the user explicitly approves.
+    """
+    from tools.photo_post import schedule_photo_post
+
+    request = _social_request(business_key, approval_id, {
+        "filePath": file_path, "jobKey": job_key, "jobFiles": job_files, "scheduledTime": scheduled_time,
+        "summary": summary, "link": link, "jobCity": job_city,
+    })
+    return _run_tool("gbp_schedule_photo_post", lambda: schedule_photo_post(request, None))
+
+
+@mcp.tool()
 def gbp_list_social_posts(
     business_key: Annotated[str, Field(description="Business key, e.g. 'el-cuis'")],
     states: Annotated[list[str] | None, Field(description="Queue states to show (pending, processing, done, failed, cancelled); default pending, processing, failed")] = None,
