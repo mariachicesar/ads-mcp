@@ -115,3 +115,36 @@ def test_photos_before_cutoff_are_baseline(tmp_path):
     _photo(tmp_path, "PXL_20240101_000000000.jpg")
     r = photo_jobs.find_new_jobs({**PROFILE, "baselineCutoff": "2025-01-01T00:00:00Z"}, EMPTY, folder=str(tmp_path))
     assert r["jobs"] == [] and r["baselineCount"] == 1
+
+
+@pytest.mark.parametrize("taken_by", ["manifest", "queued record"])
+def test_loose_photo_never_joins_a_job_with_the_same_minute(tmp_path, taken_by):
+    a = _photo(tmp_path, "PXL_20260425_002900000.jpg"); _photo(tmp_path, "PXL_20260425_002948011.jpg")
+    ledger = EMPTY
+    if taken_by == "manifest":
+        photo_jobs.save_manifest(str(tmp_path), {
+            "jobs": {"job-20260425-0029": {"title": "Panel upgrade", "shas": [_sha(a)]}}, "dropped": []})
+    else:
+        ledger = {"songs": {"job-20260425-0029": {"files": [_sha(a)], "platforms": {"gbp": {"state": "queued"}}}}}
+    jobs = photo_jobs.find_new_jobs(PROFILE, ledger, folder=str(tmp_path))["jobs"]
+    new = jobs[-1]
+    assert (new["jobKey"], new["title"], new["confirmed"], len(new["photos"])) == ("job-20260425-0030", None, False, 1)
+    assert len(jobs) == (2 if taken_by == "manifest" else 1)
+
+
+def test_interrupted_manifest_write_keeps_the_old_manifest(tmp_path, monkeypatch):
+    folder = tmp_path / "ready"  # tmp_path itself also holds conftest's files
+    folder.mkdir()
+    old = {"jobs": {}, "dropped": ["ab"]}
+    photo_jobs.save_manifest(str(folder), old)
+
+    def fail(obj, fh, **kwargs):
+        fh.write("{")
+        raise OSError("disk full")
+
+    monkeypatch.setattr(photo_jobs.json, "dump", fail)
+    with pytest.raises(OSError):
+        photo_jobs.save_manifest(str(folder), {"jobs": {}, "dropped": []})
+    monkeypatch.undo()
+    assert photo_jobs.load_manifest(str(folder)) == old
+    assert os.listdir(folder) == [photo_jobs.MANIFEST_NAME]

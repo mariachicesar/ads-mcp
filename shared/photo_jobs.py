@@ -11,6 +11,7 @@ from __future__ import annotations
 import json
 import os
 import re
+import tempfile
 from datetime import datetime, timedelta, timezone
 from typing import Any
 from zoneinfo import ZoneInfo
@@ -67,8 +68,15 @@ def load_manifest(folder: str) -> dict[str, Any]:
 
 def save_manifest(folder: str, manifest: dict[str, Any]) -> str:
     path = os.path.join(folder, MANIFEST_NAME)
-    with open(path, "w", encoding="utf-8") as fh:
-        json.dump(manifest, fh, indent=2)
+    # Write beside it and swap, so an interrupted write cannot truncate the manifest.
+    fd, temp = tempfile.mkstemp(dir=folder, suffix=".tmp")
+    try:
+        with os.fdopen(fd, "w", encoding="utf-8") as fh:
+            json.dump(manifest, fh, indent=2)
+        os.replace(temp, path)
+    finally:
+        if os.path.exists(temp):
+            os.remove(temp)
     return path
 
 
@@ -127,11 +135,17 @@ def find_new_jobs(profile: dict[str, Any], ledger: dict[str, Any], *, folder: st
         else:
             loose.append((captured, photo))
 
+    # A new group never takes an existing job's key: that would merge unreviewed photos into it.
+    taken = set(manifest_jobs) | set(records)
     previous: datetime | None = None
     key = ""
     for captured, photo in loose:
         if previous is None or captured - previous > gap:
-            key = job_key(captured)
+            minute = captured
+            while job_key(minute) in taken:
+                minute += timedelta(minutes=1)
+            key = job_key(minute)
+            taken.add(key)
         previous = captured
         add(key, None, False, photo)
 
