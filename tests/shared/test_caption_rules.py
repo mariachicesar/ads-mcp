@@ -105,6 +105,13 @@ RNR = {"websiteDomain": "rnrelectrician.com", "serviceCities": ["Los Angeles", "
     ("https://rnrelectrician.com.evil.io/", False),
     ("https://mariachielcuis.com/", False),
     ("https://[rnrelectrician.com/", False),
+    ("https://www.rnrelectrician.com/services/ev-charger-installation"
+     "?utm_source=gbp&utm_medium=social&utm_campaign=job-posts", True),
+    ("https://www.rnrelectrician.com/x\nCall 626-922-0091", False),
+    ("https://www.rnrelectrician.com/x y", False),
+    ("https://www.rnrelectrician.com/x\ty", False),
+    ("https://www.rnrelectrician.com/x\x00y", False),
+    ("https://www.rnrelectrician.com/x\u00a0y", False),
     (None, False)])
 def test_check_site_url(url, ok):
     assert caption_rules.check_site_url(RNR, url)["passed"] is ok
@@ -121,3 +128,35 @@ def test_check_blocked_cities():
     assert not bad["passed"] and bad["severity"] == "blocking" and "Pasadena" in bad["message"]
     assert caption_rules.check_blocked_cities(RNR, "Panel upgrade in Los Angeles")["passed"]
     assert caption_rules.check_blocked_cities({"serviceCities": []}, "Pasadena")["passed"]   # no list = no rule
+
+
+BLOCKED = {"blockedCities": ["Pasadena", "West Hollywood", "North Hollywood", "Downtown LA",
+                             "NoHo", "DTLA", "WeHo", "K-Town", "Ktown"]}
+
+
+@pytest.mark.parametrize("text,city", [
+    ("EV charger in West-Hollywood", "West Hollywood"), ("Panel work, North.Hollywood", "North Hollywood"),
+    ("Downtown L.A. rewire", "Downtown LA"), ("https://x.com/north-hollywood_electrician", "North Hollywood"),
+    ("#PasadenaElectrician", "Pasadena"), ("Lights in NoHo.", "NoHo"), ("(noho) lights", "NoHo"),
+    ("No-Ho lights", "NoHo"), ("DTLA's lofts", "DTLA"), ("D.T.L.A. lofts", "DTLA"), ("WEHO condo", "WeHo"),
+    ("https://x.com/weho-electrician", "WeHo"), ("K-Town cafe", "K-Town"), ("k town cafe", "K-Town"),
+    ("Ktown cafe", "Ktown")])
+def test_blocked_city_variants_are_caught(text, city):
+    check = caption_rules.check_blocked_cities(BLOCKED, text)
+    assert not check["passed"] and city in check["message"]
+
+
+@pytest.mark.parametrize("text", ["We knew nohow", "Projects wehope you like", "A backtown shop", "In a bank town",
+                                  "Panel upgrade in Hollywood, Los Angeles", "Here we. Ho ho", ""])
+def test_short_aliases_match_whole_words_only(text):
+    assert caption_rules.check_blocked_cities(BLOCKED, text)["passed"]
+
+
+def test_rnr_profile_blocks_the_short_city_names():
+    import json
+    from pathlib import Path
+
+    root = Path(__file__).resolve().parents[2]
+    live = (root / "social/profiles/rnr-electrician.json").read_text(encoding="utf-8")
+    assert live == (root / "tests/fixtures/social_profiles/rnr-electrician.json").read_text(encoding="utf-8")
+    assert {"NoHo", "DTLA", "WeHo", "K-Town", "Ktown"} <= set(json.loads(live)["blockedCities"])
