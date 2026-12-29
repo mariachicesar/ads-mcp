@@ -5,3 +5,4 @@ python-dotenv>=1.0.0
 redis>=5.2.0
 requests>=2.32.0
 tzdata>=2024.1  # zoneinfo needs it on Windows
+Pillow>=10.0.0

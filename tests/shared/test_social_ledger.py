@@ -173,3 +173,27 @@ def test_ledger_accepts_youtube_and_gbp(fake_s3):
     for p in ("youtube", "gbp"):
         assert social_ledger.mark("el-cuis", song_key="reloj", sha256="x", platform=p, state="queued",
                                   scheduled_at="2026-11-20T03:00:00Z", ref="r")
+
+
+def test_run_and_mark_with_job_key_and_extra_files(fake_s3):
+    result = social_ledger.run_and_mark(
+        "rnr-electrician", enabled=True, file_path="C:/x/PXL_20260425_002948011.jpg", sha256="cover",
+        platform="gbp", scheduled_at="2027-01-02T02:00:00Z", call=lambda: {"entryId": "e1"},
+        ref_of=lambda r: r["entryId"], key="job-20260425-0029", extra_files=("p2", "p3"))
+    song = social_ledger.load("rnr-electrician")["songs"]["job-20260425-0029"]
+    assert result == {"entryId": "e1"} and song["files"] == ["cover", "p2", "p3"]
+    assert song["platforms"]["gbp"]["state"] == "queued" and song["platforms"]["gbp"]["ref"] == "e1"
+    assert social_ledger.song_for_sha("rnr-electrician", "p3") == "job-20260425-0029"
+
+
+def test_run_and_mark_failure_uses_job_key_and_extra_files(fake_s3):
+    def platform_call():
+        raise ValueError("platform said no")
+
+    with pytest.raises(ValueError):
+        social_ledger.run_and_mark(
+            "rnr-electrician", enabled=True, file_path="C:/x/a.jpg", sha256="cover", platform="gbp",
+            scheduled_at="2027-01-02T02:00:00Z", call=platform_call, ref_of=lambda r: None,
+            key="job-1", extra_files=("p2", "cover", "p2"))
+    song = social_ledger.load("rnr-electrician")["songs"]["job-1"]
+    assert song["files"] == ["cover", "p2"] and song["platforms"]["gbp"]["state"] == "failed"

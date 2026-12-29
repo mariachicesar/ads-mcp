@@ -3,20 +3,30 @@ from __future__ import annotations
 import os
 import re
 import unicodedata
+from urllib.parse import urlsplit
 
 from shared.responses import build_rule_check
 
 _HASHTAG_RE = re.compile(r"(?<!\w)#\w+", re.UNICODE)
 _TRAILING_WORDS = {"reel", "post", "clip", "ads"}
 _COPY_SUFFIX_RE = re.compile(r"\s*\(\d+\)\s*$")
+_SHORT_NAME_CHARS = 5  # blocked names this short ("NoHo", "K-Town") match as whole words only
 _PHONE_SEP = r"[\s./\u2010-\u2015\u2212-]*"  # whitespace, dot, slash, hyphen, Unicode dashes, minus
 _PHONE_LIKE_RE = re.compile(rf"(?:\+?1{_PHONE_SEP})?\(?\d{{3}}\)?{_PHONE_SEP}\d{{3}}{_PHONE_SEP}\d{{4}}|\d{{10,}}")
 
 
-def _normalize(text: str) -> str:
+def _fold(text: str) -> str:
     decomposed = unicodedata.normalize("NFKD", text.casefold())
-    stripped = "".join(ch for ch in decomposed if not unicodedata.combining(ch))
-    return re.sub(r"\s+", "", stripped)
+    return "".join(ch for ch in decomposed if not unicodedata.combining(ch))
+
+
+def _normalize(text: str) -> str:
+    return re.sub(r"\s+", "", _fold(text))
+
+
+def _letters(text: str) -> str:
+    """Letters and digits only: ignores case, accents, spacing and punctuation."""
+    return re.sub(r"[\W_]+", "", _fold(text))
 
 
 def song_name(file_name: str) -> str:
@@ -73,6 +83,50 @@ def check_hook(profile: dict, text: str | None) -> dict:
     else:
         hook_ok, hook_fail = True, ""
     return _check("caption-hook", hook_ok, "Caption hook is valid.", hook_fail)
+
+
+def check_site_url(profile: dict, url: str | None) -> dict:
+    """The "site-link" rule: an https:// URL on the business website (bare or www. host).
+
+    urlsplit drops newlines and tabs, so whitespace and control characters are checked on the raw
+    text: anything after them would be published as unchecked text.
+    """
+    clean = not any(ch.isspace() or unicodedata.category(ch).startswith("C") for ch in url or "")
+    domain = profile.get("websiteDomain", "")
+    try:
+        parts = urlsplit(url or "")
+        host = parts.hostname
+    except ValueError:  # malformed URL, e.g. an unclosed "["
+        parts, host = None, None
+    ok = clean and bool(domain) and host in (domain.lower(), "www." + domain.lower()) and parts.scheme == "https"
+    return _check("site-link", ok, "Link is an https link to the business site.",
+                  f"Link must be an https:// URL on {domain} with no spaces or line breaks; got {url!r}.")
+
+
+def check_job_city(profile: dict, job_city: str | None) -> dict:
+    """The "job-city" rule: a job's city, when given, is one of the service cities."""
+    cities = profile.get("serviceCities", [])
+    ok = not job_city or _normalize(job_city) in {_normalize(c) for c in cities}
+    return _check("job-city", ok, "Job city is in the service area.",
+                  f"Job city {job_city!r} is not a service city: " + ", ".join(cities) + ".")
+
+
+def _names_city(text: str, city: str) -> bool:
+    """True if `text` names `city`, ignoring case, accents, spacing and punctuation."""
+    letters = _letters(city)
+    if len(letters) > _SHORT_NAME_CHARS:
+        return letters in _letters(text)
+    # Short name: a whole word, allowing "K Town" for "K-Town" and "D.T.L.A." for "DTLA".
+    words = re.findall(r"[^\W_]+", _fold(city))
+    pattern = r"[\W_]*".join(r"(?:[^\w\s]|_)*".join(word) for word in words)
+    return bool(re.search(rf"(?<![^\W_]){pattern}(?![^\W_])", _fold(text)))
+
+
+def check_blocked_cities(profile: dict, text: str | None) -> dict:
+    """The "blocked-city" rule: the text names none of the profile's blockedCities."""
+    found = [c for c in profile.get("blockedCities", []) if _names_city(text or "", c)]
+    return _check("blocked-city", not found, "Text names no blocked city.",
+                  "Text names a blocked city: " + ", ".join(found) + ".")
 
 
 def check_caption(profile: dict, caption: str | None) -> list[dict]:

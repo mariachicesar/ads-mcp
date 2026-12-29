@@ -21,6 +21,17 @@ def _weekday_days(cfg: dict) -> set[int]:
     return days
 
 
+def _weekend_days(cfg: dict) -> set[int]:
+    names = cfg.get("weekendDays", DAY_NAMES[5:])
+    try:
+        days = {DAY_NAMES.index(name) for name in names}
+    except ValueError:
+        raise ValueError(f"weekendDays {names!r} must use Sat or Sun.") from None
+    if any(day < 5 for day in days):
+        raise ValueError(f"weekendDays {names!r} must use Sat or Sun.")
+    return days
+
+
 def _hhmm(value: str) -> time:
     return datetime.strptime(value, "%H:%M").time()
 
@@ -46,13 +57,14 @@ def open_slots(profile: dict, *, now: datetime, taken: list[datetime], weekday_t
     weekday = _weekday_time(cfg, weekday_time)
     weekend = [_hhmm(v) for v in cfg["weekend"]]
     weekday_days = _weekday_days(cfg)
+    weekend_days = _weekend_days(cfg)
     earliest = now + timedelta(minutes=cfg["minLeadMinutes"])
     latest = now + timedelta(days=cfg["horizonDays"])
     today = now.astimezone(SCHEDULE_TZ).date()
     slots: list[datetime] = []
     for offset in range(cfg["horizonDays"] + 1):
         day = today + timedelta(days=offset)
-        if day.weekday() >= 5:
+        if day.weekday() in weekend_days:
             times = weekend
         elif day.weekday() in weekday_days:
             times = [weekday]

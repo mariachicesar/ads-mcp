@@ -18,9 +18,10 @@ from pydantic import Field
 
 from shared.errors import AdsMcpError
 from shared.models import ToolRequest
+from tools.jobs import find_new_jobs, save_job_groups
 from tools.read import SERVICE_NAME, find_new_videos, get_posting_log, next_open_slots
 
-mcp = FastMCP(name="social", instructions="Read-only helpers for the schedule-social skill.")
+mcp = FastMCP(name="social", instructions="Helpers for the social scheduling skills.")
 
 _BK = Annotated[str, Field(description="Business key, e.g. 'el-cuis'")]
 
@@ -60,6 +61,27 @@ def social_get_posting_log(business_key: _BK) -> dict:
     """Return the posting log: which song went to which platform, and in what state."""
     request = ToolRequest(businessKey=business_key, payload={})
     return _run_tool("social_get_posting_log", lambda: get_posting_log(request, None))
+
+@mcp.tool()
+def social_find_new_jobs(
+    business_key: _BK,
+    folder: Annotated[str | None, Field(description="Folder to scan; defaults to the profile's ready folder")] = None,
+    previews: Annotated[bool, Field(description="Also make a small local copy (at most 768 px) of each photo and return its path as 'preview'")] = False,
+) -> dict:
+    """List photo jobs that still need posting, oldest first. Unconfirmed groups are suggestions."""
+    request = ToolRequest(businessKey=business_key, payload={"folder": folder, "previews": previews})
+    return _run_tool("social_find_new_jobs", lambda: find_new_jobs(request, None))
+
+
+@mcp.tool()
+def social_save_job_groups(
+    business_key: _BK,
+    jobs: Annotated[list[dict], Field(description="Jobs as {title, files: [paths], jobKey (optional)}")],
+    dropped: Annotated[list[str] | None, Field(description="Paths of photos never to post")] = None,
+) -> dict:
+    """Call only after the user has confirmed the grouping. Writes one local file in the Ready folder; posts nothing."""
+    request = ToolRequest(businessKey=business_key, payload={"jobs": jobs, "dropped": dropped or []})
+    return _run_tool("social_save_job_groups", lambda: save_job_groups(request, None))
 
 
 if __name__ == "__main__":

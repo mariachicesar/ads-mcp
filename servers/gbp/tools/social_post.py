@@ -111,6 +111,10 @@ def _public(entry: dict[str, Any]) -> dict[str, Any]:
 def schedule_social_post(request: ToolRequest, request_id: str | None) -> dict:
     tool = "gbp_schedule_social_post"
     payload = request.payload
+    profile = load_profile(request.businessKey)
+    if profile is not None and profile.get("media") == "photo-jobs":
+        raise scheduling.invalid(f"business '{request.businessKey}' posts photo jobs; use gbp_schedule_photo_post.",
+                                 tool)
     if payload.get("fileUrl"):
         raise scheduling.invalid("GBP scheduling needs a local filePath (a photo is taken from the video).", tool)
     summary = str(scheduling.required(payload, "summary", tool)).strip()
@@ -119,7 +123,6 @@ def schedule_social_post(request: ToolRequest, request_id: str | None) -> dict:
     source, sha = scheduling.video_source(payload, tool)
     frame_path, frame_at, frame_check = _frame(source["filePath"], sha, requested)
 
-    profile = load_profile(request.businessKey)
     rule_checks = [scheduling.schedule_window_check(when, _now()), frame_check]
     if profile is not None:
         rule_checks.append(check_hook(profile, summary))

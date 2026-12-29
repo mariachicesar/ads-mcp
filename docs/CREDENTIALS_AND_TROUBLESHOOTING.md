@@ -162,3 +162,40 @@ fresh dry run plus execute per platform.
 - Rotate the AWS root access key that was in a `.env` comment, then delete the comment.
 - `ANTHROPIC_API_KEY` is still inline in the Claude Desktop `content-agent` entry.
   Move it to Secrets Manager or a user environment variable.
+
+---
+
+## 10. RnR Electrician photo job posts
+
+RnR posts job photos, not videos. Follow `.claude/skills/schedule-rnr-posts/SKILL.md`.
+Only Google Business Profile is connected. Facebook and Instagram are not.
+
+- Flow: `social_find_new_jobs` scans the Ready folder (`readyFolder` in
+  `social/profiles/rnr-electrician.json`), `gbp_schedule_photo_post` dry-runs each job,
+  `social_save_job_groups` records the grouping after approval, then each post is executed.
+  Restart or reconnect the `gbp` and `social` servers after a code change (section 3).
+- `_jobs.json` in the Ready folder holds the confirmed job groups and the dropped photos.
+  Only `social_save_job_groups` should write it. If a scan says it cannot read the folder,
+  check that this file is still valid JSON.
+- The RnR phone is 818-430-4020. GBP post text carries no phone number.
+- A photo queue entry holds its text in `postText`, not `summary`. An older runner fails on it
+  (`KeyError: 'summary'`) and posts nothing. The job then stays logged as queued, and there is
+  no tool yet to release it. So deploy first.
+
+**EC2 checklist before the first real RnR post.** A matching runner hash is not enough. The
+user confirms all of these on EC2:
+
+1. The whole repo tree is at the merge commit of the `feat/rnr-photo-jobs` branch. That
+   includes the runner (`scripts/run-scheduled-social.py`), `shared/` and
+   `social/profiles/rnr-electrician.json`. Compare hashes as in section 5.
+2. `/opt/ads-mcp/clients/rnr-electrician.json` has `gbp` with `"enabled": true` and its account
+   and location ids. The committed copy has it disabled. The edit that enables it is the
+   user's own uncommitted change, so check the file on EC2 itself.
+3. The RnR GBP secret `/ads-mcp/rnr-electrician/gbp/config` exists in Secrets Manager, and
+   EC2 can read it.
+
+**One post first.** The first live run queues exactly ONE post. Wait until the user sees it on
+the RnR Business Profile before queuing more.
+
+Record it here when the user has confirmed the checklist and has seen the first post:
+not confirmed yet (2026-12-28).

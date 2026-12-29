@@ -276,3 +276,12 @@ def test_mcp_server_registers_tools_and_keeps_gq_tools():
     for name in ("gbp_schedule_social_post", "gbp_list_social_posts", "gbp_cancel_social_post",
                  "gbp_create_post", "gbp_list_scheduled_posts", "gbp_cancel_scheduled_post"):
         assert getattr(server, name) is not None
+
+
+def test_photo_job_business_is_refused(gbp_env, social_profile_dir):
+    fixtures = Path(__file__).resolve().parents[1] / "fixtures" / "social_profiles"
+    (social_profile_dir / "rnr-electrician.json").write_bytes((fixtures / "rnr-electrician.json").read_bytes())
+    request = ToolRequest(businessKey="rnr-electrician", dryRun=True, payload=_payload(gbp_env["tmp"]))
+    with pytest.raises(AdsMcpError, match="gbp_schedule_photo_post") as exc:
+        gbp_env["mod"].schedule_social_post(request, None)
+    assert exc.value.error_code == "REQUEST_INVALID" and gbp_env["frames"] == []

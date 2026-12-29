@@ -6,8 +6,8 @@
   "platforms": {
     "google-ads":     { "enabled": true,  "customer_account_id": "1057140994", "manager_account_id": "4746289774" },
     "analytics":      { "enabled": true },
-    "search-console": { "enabled": true,  "site_url": "https://www.rnrelectrician.com" },
-    "gbp":            { "enabled": false },
+    "search-console": { "enabled": true,  "site_url": "sc-domain:rnrelectrician.com" },
+    "gbp":            { "enabled": true,  "gbp_account_id": "accounts/105069442623176324112", "gbp_location_id": "8235325574422960441" },
     "meta-ads":       { "enabled": false }
   }
 }
