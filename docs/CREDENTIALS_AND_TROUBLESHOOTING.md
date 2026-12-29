@@ -178,6 +178,24 @@ Only Google Business Profile is connected. Facebook and Instagram are not.
   Only `social_save_job_groups` should write it. If a scan says it cannot read the folder,
   check that this file is still valid JSON.
 - The RnR phone is 818-430-4020. GBP post text carries no phone number.
-- **Deploy the runner before the first RnR post is due.** EC2 needs the version of
-  `scripts/run-scheduled-social.py` that reads the link line from the queue entry (check the
-  hash, section 5). An older runner publishes an RnR post with the El Cuis link line.
+- A photo queue entry holds its text in `postText`, not `summary`. An older runner fails on it
+  (`KeyError: 'summary'`) and posts nothing. The job then stays logged as queued, and there is
+  no tool yet to release it. So deploy first.
+
+**EC2 checklist before the first real RnR post.** A matching runner hash is not enough. The
+user confirms all of these on EC2:
+
+1. The whole repo tree is at the merge commit of the `feat/rnr-photo-jobs` branch. That
+   includes the runner (`scripts/run-scheduled-social.py`), `shared/` and
+   `social/profiles/rnr-electrician.json`. Compare hashes as in section 5.
+2. `/opt/ads-mcp/clients/rnr-electrician.json` has `gbp` with `"enabled": true` and its account
+   and location ids. The committed copy has it disabled. The edit that enables it is the
+   user's own uncommitted change, so check the file on EC2 itself.
+3. The RnR GBP secret `/ads-mcp/rnr-electrician/gbp/config` exists in Secrets Manager, and
+   EC2 can read it.
+
+**One post first.** The first live run queues exactly ONE post. Wait until the user sees it on
+the RnR Business Profile before queuing more.
+
+Record it here when the user has confirmed the checklist and has seen the first post:
+not confirmed yet (2026-12-28).

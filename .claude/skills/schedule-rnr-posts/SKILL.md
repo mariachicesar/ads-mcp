@@ -10,8 +10,9 @@ Business key: `rnr-electrician`. One job is one post: the cover photo, the text,
 ## Hard rules
 
 - Nothing is queued before the user approves the batch (CLAUDE.md rules 7-8). Dry runs only until then.
-- Before executing any post, ask the user to confirm that the updated runner (`scripts/run-scheduled-social.py`) is deployed to EC2, unless this conversation or `docs/CREDENTIALS_AND_TROUBLESHOOTING.md` records that it has been confirmed. When unsure, ask. Without it, an RnR post goes out with the El Cuis link line. Dry runs are always fine.
-- Never state a fact about a job that you cannot see in the photo and the user did not give you: city, customer, price, brand, amperage or permit.
+- Before executing any post, ask the user to confirm the whole EC2 checklist in `docs/CREDENTIALS_AND_TROUBLESHOOTING.md` section 10 (the code, the client file with gbp enabled, and the RnR GBP secret). Skip the question only if this conversation or that section records that it has been confirmed. When unsure, ask. A matching runner hash alone is not enough. Dry runs are always fine.
+- One post first. Until the user has seen a scheduled RnR post on the Business Profile, queue exactly ONE post, then stop. Queue more only after the user says they see it there. If you do not know whether that has happened, ask.
+- Never state a fact about a job that you cannot see in the photo and the user did not give you: city, customer, price, brand, amperage, permit or licence. State a licence claim ("licensed", a licence number) only if the user confirms it.
 - Captions name only `serviceCities` from the profile. Never use a `blockedCities` name, and do not link to a page about one.
 - The RnR phone is 818-430-4020. Never use the 626 number (it belongs to another business).
 - GBP post text has no phone number. The Call button dials it.
@@ -26,15 +27,20 @@ Business key: `rnr-electrician`. One job is one post: the cover photo, the text,
 Read `servers/content-agent/brands/rnr-electrician.md` and `social/profiles/rnr-electrician.json` (`serviceCities`, `blockedCities`, `phone`, `hookMaxChars`, slots).
 
 ### 2. Find jobs
-First call `gbp_list_social_posts(business_key="rnr-electrician", states=["failed"])` (server `gbp`). Report any failed entries with their `lastError` before planning the batch. If an error says to check the Business Profile, or shows an unexpected exception, do NOT re-schedule that entry until the user has checked the profile by hand.
+First call `gbp_list_social_posts(business_key="rnr-electrician", states=["failed"])` (server `gbp`). Then call `social_get_posting_log(business_key="rnr-electrician")` (server `social`) and look up each failed entry's `jobKey`.
+- If the job's gbp record is `queued` and its `ref` is not this entry's `id`, the job has a newer post. Do not report the entry again.
+- Report every other failed entry with its `lastError` before planning the batch.
+- If the record is `queued` and its `ref` is this entry's `id`, the outcome is unknown. Follow "Unknown outcome" in step 11.
 
-Then call `social_find_new_jobs(business_key="rnr-electrician")` (server `social`).
+Then call `social_find_new_jobs(business_key="rnr-electrician", previews=true)` (server `social`).
 - No jobs: say there is nothing new and STOP. Do not pull any data.
-- List `skipped` files and why (videos are not part of this flow yet).
+- List `skipped` files and why (videos are not part of this flow yet, and some image types must be exported as JPG or PNG first).
 - A `jobKey` is only an id. Do not read the date or time of a job from it.
 
 ### 3. Look at the photos
-Read every photo of every job. For each job propose:
+Read the `preview` of every photo of every job, not the original. The preview is a small copy. Read the original (`file`) only when a detail matters: a possible face, licence plate, house number or document. If a photo has a `previewError`, tell the user and do not pick it as the cover.
+
+For each job propose:
 - A title.
 - The service it shows.
 - The cover photo. It is the only photo that gets posted.
@@ -46,7 +52,7 @@ Two words, two meanings:
 
 If the user wants something left out and it is not clear which they mean, hold it.
 
-A job with `confirmed: false` is a guess from the photo times. Say which jobs are guesses.
+A job with `confirmed: false` is a guess from the photo times. Say which jobs are guesses. A photo whose `captureSource` is `mtime` has only a file date, which can be the date it was copied. Groupings with these photos are the weakest guesses. Call them out one by one and ask the user to check them.
 
 ### 4. Demand data
 Pull each one. Each is skippable.
@@ -62,7 +68,7 @@ Pick a link for each job: a real `https://www.rnrelectrician.com/...` page that 
 A city or search term in the data is not a fact about the job. Do not put it in the text unless the hard rules allow it.
 
 ### 5. Slots
-Call `social_next_open_slots(business_key="rnr-electrician")`. Assign jobs to slots in ranked order. Extra jobs wait for the next run (say so). Fewer jobs than slots is fine.
+Call `social_next_open_slots(business_key="rnr-electrician")`. Assign jobs to slots in ranked order. Extra jobs wait for the next run (say so). Fewer jobs than slots is fine. If the one-post-first rule applies, plan only the top job.
 
 ### 6. Write the GBP text
 Per job, in English:
@@ -75,13 +81,16 @@ No phone number and no link. The tool adds the link line (`Learn more: <link>`).
 ### 7. Dry-run every post
 No `approval_id`:
 
-`gbp_schedule_photo_post(business_key="rnr-electrician", file_path=<cover>, job_key=<jobKey>, scheduled_time=<slot pacific>, summary=<text>, link=<link>, job_files=<all kept photos>, job_city=<city>)` (server `gbp`)
+`gbp_schedule_photo_post(business_key="rnr-electrician", file_path=<cover>, job_key=<jobKey>, scheduled_time=<slot pacific>, summary=<text>, link=<link>, job_files=<photos kept for this job>, job_city=<city>)` (server `gbp`)
 
+- `job_files` is exactly the photos kept for this job: not dropped and not held. It is the same list you save as that job's `files` in step 9.
 - Pass `job_city` only if the user gave the city of the job. It must be a service city.
 - If `job-city` blocks a city the user gave, do not omit `job_city` to get past the rule. Show the user the message and ask. The text must not name that city either.
 - Read the image at the returned `photoPath` and show it to the user. It is the photo that will be posted.
 - The prepared photo drops the colour profile without converting it, so a Pixel photo can look a little duller than the original. If a preview looks off, say so.
-- Blocking rules: `schedule-window`, `gbp-photo`, `caption-hook`, `gbp-no-phone`, `gbp-length` (text, blank line and link line at most 1,500 characters), `site-link` (an https link on rnrelectrician.com), `job-city`, `blocked-city`.
+- Blocking rules: `schedule-window`, `gbp-photo`, `caption-hook`, `gbp-no-phone`, `gbp-length` (text, blank line and link line at most 1,500 characters), `site-link` (an https link on rnrelectrician.com), `job-city`, `blocked-city`, `job-not-queued`, `job-key`.
+- The phone and blocked-city rules check the whole published text, including the link.
+- `job-not-queued` means the job or one of its photos is already scheduled or posted. `job-key` means a photo is logged under another job. Show the message and ask. Never change the `jobKey` or leave out photos to get past them.
 - Fix and re-run anything blocked. If you cannot fix it, show the problem and ask.
 
 ### 8. Batch preview
@@ -96,7 +105,7 @@ One block per job:
 Add notes: guessed groupings, photos proposed to drop (approving the batch agrees to drop them), held jobs, skipped videos, data tools that failed, and that Facebook and Instagram are not connected yet for RnR. Ask "Approve this batch?" and WAIT for one explicit batch approval.
 
 The user may merge, split, retitle or hold jobs, and hold or drop photos. Apply the change, re-run the dry run for every changed post, and show the batch again for approval.
-- Merged jobs keep one of their `jobKey`s.
+- Merged jobs keep the `jobKey` that has already been scheduled, if any. If none has, keep one of them.
 - Split jobs: one part keeps the `jobKey`. Give each other part a new unused id in the form `job-YYYYMMDD-HHMM`, taken from the UTC `capturedAt` of its earliest photo (add a minute if another job has it).
 
 ### 9. Save the grouping
@@ -112,14 +121,14 @@ It refuses:
 If it refuses, show the message and ask the user how to regroup. Never work around it (no editing `_jobs.json`, no copying or renaming photos, no skipping the save).
 
 ### 10. Execute, post by post
-First check the runner rule in Hard rules. Approvals expire after 15 minutes, so do not use the old `approvalId`s. For each post, in slot order:
+First check the EC2 and one-post-first rules in Hard rules. Approvals expire after 15 minutes, so do not use the old `approvalId`s. For each post, in slot order:
 1. Fresh dry run with arguments identical to those shown in the preview.
 2. If the arguments or rule checks differ from what the user saw, or anything is blocked: STOP and ask.
 3. Otherwise execute immediately: the same call with the same arguments, plus `approval_id` from that fresh dry run.
 
 ### 11. Handle results
 - A platform error: report it. The log marks the job `failed`, and the next run offers it again.
-- Unknown outcome (runner `lastError` "stale processing..." or "server error; check the RnR Electrician Business Profile posts", or an unexpected exception): the post may already be live. Check the RnR Business Profile by hand before re-scheduling. Re-schedule only if the post is not there.
+- Unknown outcome (runner `lastError` "stale processing..." or "server error; check the RnR Electrician Business Profile posts", or an unexpected exception): the post may already be live. The job stays logged as queued, so scans do not offer it again and `job-not-queued` blocks it. There is no tool yet to release it. Tell the user this and ask them to check the RnR Business Profile by hand. If the post is not there, report the job as stuck. Do not work around it (no new `jobKey`, no copied or edited photos, no edits to the log).
 - A result with `ledgerWarning`: the post is queued but the log was not written. Do not approve it twice.
 
 ### 12. Finish
