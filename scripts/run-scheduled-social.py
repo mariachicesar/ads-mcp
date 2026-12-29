@@ -105,7 +105,14 @@ def publish_gbp_entry(entry: dict[str, Any]) -> dict[str, Any]:
     5xx, which is turned into UnknownOutcome (never retried: a duplicate post is worse); a timeout/connection error is not an AdsMcpError, so the runner treats it as unknown outcome.
     Exception: a token-refresh failure (UPSTREAM_AUTH_ERROR) happens before the POST is sent, so it
     is re-raised as-is and the runner retries it safely.
+
+    Photo-job entries carry `postText` (not `summary`) and their own `linkLine`. Only El Cuis entries
+    may leave the link line out: the fallback lines below are El Cuis text.
     """
+    if entry["businessKey"] != "el-cuis" and not entry.get("linkLine"):
+        raise AdsMcpError(status_code=400, error_code="REQUEST_INVALID", tool="gbp_publish", retryable=False,
+                          message=f"GBP entry for {entry['businessKey']} has no link line; refusing to post with "
+                                  "another business's link")
     from servers.gbp.gbp_client import create_post  # lazy: Google libs are not needed by other platforms
     from shared.runtime_config import load_platform_runtime_config
 
@@ -114,11 +121,12 @@ def publish_gbp_entry(entry: dict[str, Any]) -> dict[str, Any]:
         required_keys=("client_id", "client_secret", "refresh_token", "gbp_account_id",
                        "gbp_location_id"),
         tool="run-scheduled-social")
+    text = entry["postText"] if "postText" in entry else entry["summary"]
     # photo-job entries carry their own link line; song entries look up YouTube / the website
     link_line = entry["linkLine"] if "linkLine" in entry else _gbp_link_line(entry)
     try:
         post = create_post(
-            config, summary=entry["summary"] + "\n\n" + link_line, topic_type="STANDARD",
+            config, summary=text + "\n\n" + link_line, topic_type="STANDARD",
             call_to_action_type="CALL", media_url=media_queue.presigned_get(entry["imageKey"]),
             language_code=entry.get("languageCode", "es"))
     except AdsMcpError as exc:

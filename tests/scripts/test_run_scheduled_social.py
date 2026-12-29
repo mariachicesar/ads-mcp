@@ -659,10 +659,18 @@ def test_gbp_timeout_is_unknown_outcome_ledger_stays_queued(fake_s3, social_prof
 RNR_LINK_LINE = "Learn more: https://www.rnrelectrician.com/x?utm_source=gbp"
 
 
+def _enqueue_photo(**extra) -> str:
+    """An entry as gbp_schedule_photo_post writes it: postText, no summary."""
+    return media_queue.enqueue({"platform": "gbp", "businessKey": "rnr-electrician",
+                                "scheduledAt": (NOW - timedelta(minutes=5)).strftime("%Y-%m-%dT%H:%M:%SZ"),
+                                "videoSha256": "x", "imageKey": "images/rnr-electrician/x.jpg",
+                                "postText": "Panel upgrade done right", "songKey": "job-20260425-0029",
+                                "jobKey": "job-20260425-0029", "mediaType": "photo", "languageCode": "en",
+                                "businessName": "RnR Electrician", **extra})
+
+
 def test_gbp_photo_entry_uses_its_own_link_line_and_language(fake_s3, social_profile_dir, monkeypatch, gbp_calls):
-    _enqueue_gbp(NOW - timedelta(minutes=5), businessKey="rnr-electrician", summary="Panel upgrade done right",
-                 linkLine=RNR_LINK_LINE, languageCode="en", businessName="RnR Electrician",
-                 jobKey="job-20260425-0029", songKey="job-20260425-0029", mediaType="photo")
+    _enqueue_photo(linkLine=RNR_LINK_LINE)
     monkeypatch.setattr(runner, "_gbp_link_line", lambda e: pytest.fail("must not look up YouTube"))
 
     _run_gbp()
@@ -694,6 +702,19 @@ def test_gbp_link_line_without_language_or_name_uses_the_defaults(fake_s3, socia
     assert gbp_calls["create"][0]["language_code"] == "es"
     (failed,) = _states(fake_s3)["failed"]
     assert "check the El Cuis Business Profile posts" in failed["lastError"]
+
+
+@pytest.mark.parametrize("extra", [{}, {"linkLine": ""}, {"summary": "Hola mariachi"}])
+def test_gbp_entry_of_another_business_without_link_line_is_refused(fake_s3, social_profile_dir, gbp_calls, extra):
+    _enqueue_photo(**extra)
+
+    counts = _run_gbp()
+
+    assert counts["failed"] == 1 and counts["retried"] == 0
+    assert gbp_calls["create"] == [] and gbp_calls["config"] == []
+    (failed,) = _states(fake_s3)["failed"]
+    assert failed["lastError"] == ("GBP entry for rnr-electrician has no link line; refusing to post with another "
+                                   "business's link")
 
 
 def test_main_registers_gbp_publisher(monkeypatch):

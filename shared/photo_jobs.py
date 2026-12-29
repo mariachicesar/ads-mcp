@@ -19,6 +19,7 @@ from zoneinfo import ZoneInfo
 from shared import scheduling
 
 IMAGE_EXTENSIONS = (".jpg", ".jpeg", ".png")
+UNSUPPORTED_IMAGE_EXTENSIONS = (".heic", ".heif", ".webp", ".jfif", ".tif", ".tiff", ".bmp", ".gif")
 VIDEO_EXTENSIONS = (".mp4", ".mov")
 MANIFEST_NAME = "_jobs.json"
 
@@ -80,6 +81,16 @@ def save_manifest(folder: str, manifest: dict[str, Any]) -> str:
     return path
 
 
+def job_records(records: dict[str, Any], key: str, shas: set[str]) -> dict[str, dict[str, Any]]:
+    """The posting-log records about a job: its own key, and any that holds one of its photos."""
+    return {k: record for k, record in records.items() if k == key or shas & set(record.get("files", ()))}
+
+
+def entry_is_for_job(entry: dict[str, Any], key: str, shas: set[str]) -> bool:
+    """True if a queue entry posts this job or one of its photos."""
+    return entry.get("jobKey") == key or entry.get("videoSha256") in shas
+
+
 def find_new_jobs(profile: dict[str, Any], ledger: dict[str, Any], *, folder: str | None = None,
                   queue_entries: list[dict[str, Any]] | tuple = ()) -> dict[str, Any]:
     """Scan the Ready folder.
@@ -105,6 +116,8 @@ def find_new_jobs(profile: dict[str, Any], ledger: dict[str, Any], *, folder: st
             continue
         if name.lower().endswith(VIDEO_EXTENSIONS):
             skipped.append({"file": path, "reason": "videos are not part of the photo flow yet"})
+        elif name.lower().endswith(UNSUPPORTED_IMAGE_EXTENSIONS):
+            skipped.append({"file": path, "reason": "image type not supported; export as JPG or PNG"})
         if not name.lower().endswith(IMAGE_EXTENSIONS):
             continue
         sha = scheduling.sha256_file(path)
@@ -152,9 +165,10 @@ def find_new_jobs(profile: dict[str, Any], ledger: dict[str, Any], *, folder: st
     result: list[dict[str, Any]] = []
     for key, job in sorted(jobs.items(), key=lambda item: min(p["capturedAt"] for p in item[1]["photos"])):
         shas = {p["sha256"] for p in job["photos"]}
-        queued = {p for p, rec in records.get(key, {}).get("platforms", {}).items() if rec.get("state") == "queued"}
-        queued |= {e.get("platform") for e in queue_entries
-                   if e.get("jobKey") == key or e.get("videoSha256") in shas}
+        # The manifest key and the log key can differ, so look at every record that holds these photos.
+        queued = {p for record in job_records(records, key, shas).values()
+                  for p, state in record.get("platforms", {}).items() if state.get("state") == "queued"}
+        queued |= {e.get("platform") for e in queue_entries if entry_is_for_job(e, key, shas)}
         missing = [p for p in profile["platforms"] if p not in queued]
         if missing:
             job["photos"].sort(key=lambda p: p["capturedAt"])

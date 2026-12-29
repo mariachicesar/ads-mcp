@@ -737,7 +737,7 @@ def gbp_schedule_photo_post(
     scheduled_time: Annotated[str, Field(description="Post time, ISO 8601; naive = America/Los_Angeles. 10 minutes to 75 days from now")],
     summary: Annotated[str, Field(description="Post text: a hook as the first line, NO phone number (the Call button dials it). At most 1,500 characters including the link line")],
     link: Annotated[str, Field(description="https:// page on the business website, added as a 'Learn more:' line")],
-    job_files: Annotated[list[str] | None, Field(description="Every photo path of this job, so all are logged as posted; default just the cover")] = None,
+    job_files: Annotated[list[str] | None, Field(description="Every photo kept for this job (not dropped, not held), so all are logged as posted; default just the cover")] = None,
     job_city: Annotated[str | None, Field(description="City of the job; must be one of the profile's service cities")] = None,
     approval_id: _APPROVAL = None,
 ) -> dict:

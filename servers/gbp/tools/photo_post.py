@@ -4,6 +4,9 @@ The photo sibling of social_post.py. The dry run prepares the cover photo (uprig
 no metadata, resized) in the photo cache so the user can look at it first. Execute
 uploads that JPEG and enqueues a "gbp" entry for scripts/run-scheduled-social.py,
 and logs every photo of the job in the posting log. Nothing here calls Google.
+
+The entry holds the text as `postText`, never `summary`: a runner that does not know photo
+entries then fails on the missing key instead of posting with another business's link line.
 """
 
 from __future__ import annotations
@@ -15,7 +18,7 @@ from typing import Any
 from shared import media_queue, photo_prepare, scheduling, social_ledger
 from shared.caption_rules import check_blocked_cities, check_hook, check_job_city, check_site_url
 from shared.models import ToolRequest
-from shared.photo_jobs import IMAGE_EXTENSIONS
+from shared.photo_jobs import IMAGE_EXTENSIONS, entry_is_for_job, job_records
 from shared.responses import build_change, build_rule_check
 from shared.social_profile import load_profile
 from tools.social_post import MAX_POST_CHARS, PLATFORM, RUNNER_INTERVAL_MINUTES, SERVICE_NAME, _now, _phone_check
@@ -60,14 +63,37 @@ def _cover(path: str) -> tuple[dict[str, Any] | None, dict[str, Any]]:
                         f"{MAX_PHOTO_BYTES} bytes.")
 
 
-def _length_check(summary: str, link_line: str) -> dict[str, Any]:
-    total = len(summary) + 2 + len(link_line)  # the runner joins them with a blank line
+def _length_check(published: str) -> dict[str, Any]:
+    total = len(published)
     ok = total <= MAX_POST_CHARS
     return build_rule_check(
         rule="gbp-length", passed=ok, severity="info" if ok else "blocking",
         message=(f"The post with its link line is {total} characters; GBP allows {MAX_POST_CHARS}."
                  + ("" if ok else f" Shorten the text by {total - MAX_POST_CHARS} characters.")),
     )
+
+
+def _duplicate_checks(business_key: str, job_key: str, shas: set[str]) -> list[dict[str, Any]]:
+    """The "job-not-queued" and "job-key" rules: this job and its photos are not already posted or logged elsewhere."""
+    records = job_records(social_ledger.load(business_key)["songs"], job_key, shas)
+    found = []
+    for key, record in records.items():
+        logged = record.get("platforms", {}).get(PLATFORM, {})
+        if logged.get("state") == "queued":
+            found.append(f"{key} is logged as queued for {logged.get('scheduledAt')} (entry {logged.get('ref')})")
+    for entry in media_queue.list_entries(states=("pending", "processing"), business_key=business_key,
+                                          platform=PLATFORM):
+        if entry_is_for_job(entry, job_key, shas):
+            found.append(f"queue entry {entry.get('id')} is {entry['_state']} for {entry.get('scheduledAt')}")
+    others = [key for key in records if key != job_key]
+    return [
+        build_rule_check(rule="job-not-queued", passed=not found, severity="blocking" if found else "info",
+                         message=("This job is already scheduled or posted: " + "; ".join(found) + "." if found else
+                                  "The job has no queued or posted GBP post.")),
+        build_rule_check(rule="job-key", passed=not others, severity="blocking" if others else "info",
+                         message=(f"photo already logged under {', '.join(others)}." if others else
+                                  "No photo of the job is logged under another job.")),
+    ]
 
 
 def schedule_photo_post(request: ToolRequest, request_id: str | None) -> dict:
@@ -91,21 +117,23 @@ def schedule_photo_post(request: ToolRequest, request_id: str | None) -> dict:
     photo_path = photo["path"] if photo else None
     photo_info = {k: photo[k] for k in ("width", "height", "bytes")} if photo else None
     link_line = f"Learn more: {link}"
+    published = f"{summary}\n\n{link_line}"  # what the runner posts; the link is checked as text too
 
     rule_checks = [
         scheduling.schedule_window_check(when, _now()),
         photo_check,
         check_hook(profile, summary),
-        _phone_check(profile, summary),
-        _length_check(summary, link_line),
+        _phone_check(profile, published),
+        _length_check(published),
         check_site_url(profile, link),
         check_job_city(profile, payload.get("jobCity")),
-        check_blocked_cities(profile, summary),
+        check_blocked_cities(profile, published),
+        *_duplicate_checks(request.businessKey, job_key, {sha, *job_shas}),
     ]
 
     entry = {
         "platform": PLATFORM, "businessKey": request.businessKey,
-        "scheduledAt": when.strftime("%Y-%m-%dT%H:%M:%SZ"), "videoSha256": sha, "summary": summary,
+        "scheduledAt": when.strftime("%Y-%m-%dT%H:%M:%SZ"), "videoSha256": sha, "postText": summary,
         "songKey": job_key, "jobKey": job_key, "mediaType": "photo", "linkLine": link_line,
         "languageCode": profile.get("gbpLanguage") or "en", "businessName": profile["displayName"],
     }

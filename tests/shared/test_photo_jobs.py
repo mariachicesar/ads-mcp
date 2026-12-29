@@ -148,3 +148,22 @@ def test_interrupted_manifest_write_keeps_the_old_manifest(tmp_path, monkeypatch
     monkeypatch.undo()
     assert photo_jobs.load_manifest(str(folder)) == old
     assert os.listdir(folder) == [photo_jobs.MANIFEST_NAME]
+
+
+def test_photo_queued_under_another_key_hides_the_manifest_job(tmp_path):
+    a = _photo(tmp_path, "PXL_20260425_002948011.jpg"); b = _photo(tmp_path, "PXL_20260425_003000000.jpg")
+    photo_jobs.save_manifest(str(tmp_path), {
+        "jobs": {"job-20260425-0029": {"title": "Panel upgrade", "shas": [_sha(a), _sha(b)]}}, "dropped": []})
+    ledger = {"songs": {"job-20260101-0000": {"files": [_sha(b)], "platforms": {"gbp": {"state": "queued"}}}}}
+    assert photo_jobs.find_new_jobs(PROFILE, ledger, folder=str(tmp_path))["jobs"] == []
+    ledger["songs"]["job-20260101-0000"]["platforms"]["gbp"]["state"] = "cancelled"
+    [job] = photo_jobs.find_new_jobs(PROFILE, ledger, folder=str(tmp_path))["jobs"]
+    assert job["jobKey"] == "job-20260425-0029" and job["missingPlatforms"] == ["gbp"]
+
+
+@pytest.mark.parametrize("ext", [".heic", ".heif", ".webp", ".jfif", ".tif", ".tiff", ".bmp", ".GIF"])
+def test_unsupported_image_types_are_reported(tmp_path, ext):
+    photo = _photo(tmp_path, "PXL_20260425_002948011" + ext)
+    r = photo_jobs.find_new_jobs(PROFILE, EMPTY, folder=str(tmp_path))
+    assert r["jobs"] == []
+    assert r["skipped"] == [{"file": str(photo), "reason": "image type not supported; export as JPG or PNG"}]

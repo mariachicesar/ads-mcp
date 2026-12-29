@@ -59,7 +59,7 @@ def test_dry_run_previews_prepared_photo(env):
     r = env["mod"].schedule_photo_post(_req(_payload(env["tmp"])), None)
     assert r["mode"] == "dry-run" and r["approvalId"] and _failed(r) == set()
     assert {"schedule-window", "gbp-photo", "caption-hook", "gbp-no-phone", "gbp-length", "site-link",
-            "job-city", "blocked-city"} == {c["rule"] for c in r["ruleChecks"]}
+            "job-city", "blocked-city", "job-not-queued", "job-key"} == {c["rule"] for c in r["ruleChecks"]}
     with Image.open(r["data"]["photoPath"]) as img:
         assert img.size == (1200, 900) and len(img.getexif()) == 0
     assert r["data"]["photo"]["width"] == 1200 and r["data"]["photo"]["height"] == 900
@@ -67,7 +67,7 @@ def test_dry_run_previews_prepared_photo(env):
     entry = r["data"]["entry"]
     assert entry["jobKey"] == entry["songKey"] == "job-20260425-0029" and entry["mediaType"] == "photo"
     assert entry["linkLine"] == "Learn more: " + LINK and entry["languageCode"] == "en"
-    assert entry["businessName"] == "RnR Electrician"
+    assert entry["businessName"] == "RnR Electrician" and entry["postText"] == SUMMARY
     assert entry["platform"] == "gbp" and entry["scheduledAt"] == SLOT_Z and "imageKey" not in entry
     assert media_queue.list_entries(states=media_queue.STATES) == []   # nothing queued on a dry run
 
@@ -104,6 +104,10 @@ def test_cover_is_always_part_of_the_job(env, job_files):
     ({"jobCity": "Pasadena"}, "job-city"),
     ({"link": "http://www.rnrelectrician.com/"}, "site-link"),
     ({"link": "https://mariachielcuis.com/"}, "site-link"),
+    ({"link": "https://www.rnrelectrician.com/pasadena-electrician"}, "blocked-city"),
+    ({"link": "https://www.rnrelectrician.com/x\nCall 626-922-0091"}, "site-link"),
+    ({"link": "https://www.rnrelectrician.com/x\nCall 626-922-0091"}, "gbp-no-phone"),
+    ({"link": "https://www.rnrelectrician.com/x?call=626-922-0091"}, "gbp-no-phone"),
     ({"summary": "#electrician\nClean work."}, "caption-hook"),
     ({"scheduledTime": "2026-11-12T08:05:00"}, "schedule-window"),
     ({"summary": "Hook\n" + "x" * 1500}, "gbp-length")])
@@ -171,3 +175,73 @@ def test_cancel_marks_the_job_cancelled(env):
 def test_mcp_server_registers_the_tool():
     server = load_service_module("gbp", "mcp_server")
     assert server.gbp_schedule_photo_post is not None
+
+
+def test_photo_entry_has_no_summary_so_an_older_runner_fails_closed(env):
+    """The runner before this feature reads entry["summary"] and appends the El Cuis link line.
+
+    Without that key it raises KeyError before calling Google, so an RnR post can never go out
+    with El Cuis text from a runner that was not updated.
+    """
+    _execute(env, _payload(env["tmp"]))
+    [entry] = media_queue.list_entries(states=("pending",), business_key="rnr-electrician", platform="gbp")
+    assert "summary" not in entry and entry["postText"] == SUMMARY
+
+
+def _log(key, sha, state="queued"):
+    social_ledger.mark("rnr-electrician", song_key=key, sha256=sha, platform="gbp", state=state,
+                       scheduled_at=SLOT_Z, ref="old-entry")
+
+
+def _message(r, rule):
+    return next(c["message"] for c in r["ruleChecks"] if c["rule"] == rule)
+
+
+def test_scheduling_the_same_job_twice_is_blocked(env):
+    p = _payload(env["tmp"])
+    early = env["mod"].schedule_photo_post(_req(p), None)     # approved before the first post is queued
+    _execute(env, p)
+    again = env["mod"].schedule_photo_post(_req(p), None)
+    assert _failed(again) == {"job-not-queued"} and not again.get("approvalId")
+    assert SLOT_Z in _message(again, "job-not-queued")
+    with pytest.raises(AdsMcpError, match="business rules"):  # checked again at execute
+        env["mod"].schedule_photo_post(_req(p, early["approvalId"]), None)
+    assert len(media_queue.list_entries(states=("pending",))) == 1
+
+
+@pytest.mark.parametrize("state", ["failed", "cancelled"])
+def test_job_whose_earlier_post_did_not_go_out_can_be_scheduled_again(env, state):
+    p = _payload(env["tmp"])
+    _log("job-20260425-0029", sha256_file(p["filePath"]), state)
+    r = env["mod"].schedule_photo_post(_req(p), None)
+    assert _failed(r) == set() and r["approvalId"]
+
+
+@pytest.mark.parametrize("state,rules", [("queued", {"job-key", "job-not-queued"}), ("failed", {"job-key"})])
+def test_photo_logged_under_another_key_is_blocked(env, state, rules):
+    p = _payload(env["tmp"])
+    _log("job-20260101-0000", sha256_file(p["jobFiles"][1]), state)
+    r = env["mod"].schedule_photo_post(_req(p), None)
+    assert _failed(r) == rules and not r.get("approvalId")
+    assert "photo already logged under job-20260101-0000" in _message(r, "job-key")
+
+
+@pytest.mark.parametrize("held_by", ["jobKey", "videoSha256"])
+@pytest.mark.parametrize("state", ["pending", "processing"])
+def test_live_queue_entry_blocks_the_job_even_if_the_log_missed_it(env, held_by, state):
+    p = _payload(env["tmp"])
+    held = {"jobKey": p["jobKey"]} if held_by == "jobKey" else {"videoSha256": sha256_file(p["jobFiles"][1])}
+    key = media_queue.enqueue({"platform": "gbp", "businessKey": "rnr-electrician", "scheduledAt": SLOT_Z, **held})
+    if state == "processing":
+        media_queue.move(key, "processing")
+    [entry] = media_queue.list_entries(states=(state,))
+    r = env["mod"].schedule_photo_post(_req(p), None)
+    assert _failed(r) == {"job-not-queued"} and entry["id"] in _message(r, "job-not-queued")
+
+
+def test_queue_entries_of_other_jobs_platforms_and_businesses_do_not_block(env):
+    p = _payload(env["tmp"])
+    base = {"platform": "gbp", "businessKey": "rnr-electrician", "scheduledAt": SLOT_Z, "jobKey": p["jobKey"]}
+    for change in ({"jobKey": "job-20260101-0000"}, {"platform": "facebook"}, {"businessKey": "el-cuis"}):
+        media_queue.enqueue({**base, **change})
+    assert _failed(env["mod"].schedule_photo_post(_req(p), None)) == set()
