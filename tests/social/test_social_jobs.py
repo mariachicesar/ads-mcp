@@ -2,10 +2,12 @@ from __future__ import annotations
 
 import json
 import os
+import sys
 from pathlib import Path
 
 import pytest
 
+import shared
 from shared import media_queue, photo_jobs, scheduling, social_ledger
 from shared.errors import AdsMcpError
 from shared.models import ToolRequest
@@ -236,3 +238,62 @@ def test_save_groups_rejects_key_of_an_unrelated_log_record(env):
     with pytest.raises(AdsMcpError, match="job-20260101-0000 belongs to another job"):
         _save(env, [("Two", [c], "job-20260101-0000")])
     assert not (env["folder"] / "_jobs.json").exists()
+
+
+def test_save_groups_merge_keeps_the_key_already_in_the_log(env):
+    a, b, c = env["photos"]
+    _save(env, [("One", [a], None), ("Two", [c], None)])      # job-20260425-0029 and job-20260428-2305
+    _log(env, "job-20260428-2305", c)
+    r = _save(env, [("Merged", [a, c], None)])
+    assert [j["jobKey"] for j in r["data"]["jobs"]] == ["job-20260428-2305"]
+    assert list(_manifest(env)["jobs"]) == ["job-20260428-2305"]
+
+
+def test_save_groups_rejects_the_same_job_key_twice(env):
+    a, b, c = env["photos"]
+    with pytest.raises(AdsMcpError, match="job-20260101-0000 is used by more than one job") as exc:
+        _save(env, [("One", [a], "job-20260101-0000"), ("Two", [c], "job-20260101-0000")])
+    assert exc.value.error_code == "REQUEST_INVALID"
+    assert not (env["folder"] / "_jobs.json").exists()
+
+
+def test_previews_are_small_copies_and_a_corrupt_photo_is_reported(env, monkeypatch, tmp_path):
+    image = pytest.importorskip("PIL.Image")
+    monkeypatch.setenv("LOCALAPPDATA", str(tmp_path / "localappdata"))
+    image.new("RGB", (2000, 1000), "red").save(env["photos"][0])   # the other two are not images
+    r = env["mod"].find_new_jobs(_req({"previews": True}), None)
+    first, second, third = [p for j in r["data"]["jobs"] for p in j["photos"]]
+    assert Path(first["preview"]).parent == tmp_path / "localappdata" / "ads-mcp" / "photos" / "previews"
+    with image.open(first["preview"]) as preview:
+        assert preview.size == (768, 384)
+    assert "previewError" not in first
+    for bad in (second, third):
+        assert bad["preview"] is None and "Could not prepare photo" in bad["previewError"]
+
+
+def _without_pillow(monkeypatch):
+    monkeypatch.delattr(shared, "photo_prepare", raising=False)
+    monkeypatch.delitem(sys.modules, "shared.photo_prepare", raising=False)
+    monkeypatch.setitem(sys.modules, "PIL", None)
+
+
+def test_scan_without_previews_does_not_need_pillow(env, monkeypatch):
+    _without_pillow(monkeypatch)
+    r = env["mod"].find_new_jobs(_req(), None)
+    photos = [p for j in r["data"]["jobs"] for p in j["photos"]]
+    assert len(photos) == 3 and not any({"preview", "previewError"} & p.keys() for p in photos)
+    assert "shared.photo_prepare" not in sys.modules
+
+
+def test_previews_without_pillow_are_reported_not_a_crash(env, monkeypatch):
+    _without_pillow(monkeypatch)
+    r = env["mod"].find_new_jobs(_req({"previews": True}), None)
+    photos = [p for j in r["data"]["jobs"] for p in j["photos"]]
+    assert len(photos) == 3 and all(p["preview"] is None and p["previewError"] for p in photos)
+
+
+def test_mcp_tool_passes_previews_through(env):
+    server = load_service_module("social", "mcp_server")
+    tool = getattr(server.social_find_new_jobs, "fn", server.social_find_new_jobs)
+    assert "preview" not in tool("rnr-electrician")["data"]["jobs"][0]["photos"][0]
+    assert "preview" in tool("rnr-electrician", previews=True)["data"]["jobs"][0]["photos"][0]

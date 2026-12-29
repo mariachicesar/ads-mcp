@@ -66,9 +66,10 @@ def social_get_posting_log(business_key: _BK) -> dict:
 def social_find_new_jobs(
     business_key: _BK,
     folder: Annotated[str | None, Field(description="Folder to scan; defaults to the profile's ready folder")] = None,
+    previews: Annotated[bool, Field(description="Also make a small local copy (at most 768 px) of each photo and return its path as 'preview'")] = False,
 ) -> dict:
     """List photo jobs that still need posting, oldest first. Unconfirmed groups are suggestions."""
-    request = ToolRequest(businessKey=business_key, payload={"folder": folder} if folder else {})
+    request = ToolRequest(businessKey=business_key, payload={"folder": folder, "previews": previews})
     return _run_tool("social_find_new_jobs", lambda: find_new_jobs(request, None))
 
 

@@ -15,6 +15,7 @@ from shared.models import ToolRequest
 from shared.responses import build_success_response
 from tools.read import SERVICE_NAME, _live_queue, _profile
 
+PREVIEW_MAX_EDGE = 768
 _JOB_KEY = re.compile(r"job-\d{8}-\d{4}")
 
 
@@ -23,6 +24,22 @@ def _photo_profile(business_key: str, tool: str) -> dict[str, Any]:
     if profile.get("media") != "photo-jobs":
         raise scheduling.invalid(f"business {business_key!r} does not post photo jobs.", tool)
     return profile
+
+
+def _add_previews(photos: list[dict[str, Any]]) -> None:
+    """Give each photo a small local copy to look at; one that cannot be made is reported, never raised."""
+    try:
+        from shared import photo_prepare  # lazy: the server must start without Pillow
+    except ImportError as exc:
+        for photo in photos:
+            photo.update(preview=None, previewError=f"Previews need Pillow: {exc}")
+        return
+    folder = os.path.join(photo_prepare.default_cache_dir(), "previews")
+    for photo in photos:
+        try:
+            photo["preview"] = photo_prepare.prepare_photo(photo["file"], folder, max_edge=PREVIEW_MAX_EDGE)["path"]
+        except photo_prepare.PhotoError as exc:
+            photo.update(preview=None, previewError=str(exc))
 
 
 def find_new_jobs(request: ToolRequest, request_id: str | None) -> dict:
@@ -34,10 +51,12 @@ def find_new_jobs(request: ToolRequest, request_id: str | None) -> dict:
         result = photo_jobs.find_new_jobs(profile, ledger, folder=request.payload.get("folder"), queue_entries=queued)
     except (OSError, ValueError) as exc:  # ValueError: the manifest is not valid JSON
         raise scheduling.invalid(f"Cannot read the folder: {exc}", tool) from exc
-    photos = sum(len(job["photos"]) for job in result["jobs"])
+    photos = [photo for job in result["jobs"] for photo in job["photos"]]
+    if request.payload.get("previews"):
+        _add_previews(photos)
     return build_success_response(
         service=SERVICE_NAME, tool=tool, mode="read", business_key=request.businessKey, request_id=request_id,
-        summary=f"{len(result['jobs'])} job(s) with {photos} photo(s) to post.", data=result,
+        summary=f"{len(result['jobs'])} job(s) with {len(photos)} photo(s) to post.", data=result,
     )
 
 
