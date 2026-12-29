@@ -162,3 +162,22 @@ fresh dry run plus execute per platform.
 - Rotate the AWS root access key that was in a `.env` comment, then delete the comment.
 - `ANTHROPIC_API_KEY` is still inline in the Claude Desktop `content-agent` entry.
   Move it to Secrets Manager or a user environment variable.
+
+---
+
+## 10. RnR Electrician photo job posts
+
+RnR posts job photos, not videos. Follow `.claude/skills/schedule-rnr-posts/SKILL.md`.
+Only Google Business Profile is connected. Facebook and Instagram are not.
+
+- Flow: `social_find_new_jobs` scans the Ready folder (`readyFolder` in
+  `social/profiles/rnr-electrician.json`), `gbp_schedule_photo_post` dry-runs each job,
+  `social_save_job_groups` records the grouping after approval, then each post is executed.
+  Restart or reconnect the `gbp` and `social` servers after a code change (section 3).
+- `_jobs.json` in the Ready folder holds the confirmed job groups and the dropped photos.
+  Only `social_save_job_groups` should write it. If a scan says it cannot read the folder,
+  check that this file is still valid JSON.
+- The RnR phone is 818-430-4020. GBP post text carries no phone number.
+- **Deploy the runner before the first RnR post is due.** EC2 needs the version of
+  `scripts/run-scheduled-social.py` that reads the link line from the queue entry (check the
+  hash, section 5). An older runner publishes an RnR post with the El Cuis link line.
