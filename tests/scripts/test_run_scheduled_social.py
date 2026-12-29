@@ -656,6 +656,46 @@ def test_gbp_timeout_is_unknown_outcome_ledger_stays_queued(fake_s3, social_prof
     assert len(_states(fake_s3)["failed"]) == 1 and _logged("gbp")["state"] == "queued"
 
 
+RNR_LINK_LINE = "Learn more: https://www.rnrelectrician.com/x?utm_source=gbp"
+
+
+def test_gbp_photo_entry_uses_its_own_link_line_and_language(fake_s3, social_profile_dir, monkeypatch, gbp_calls):
+    _enqueue_gbp(NOW - timedelta(minutes=5), businessKey="rnr-electrician", summary="Panel upgrade done right",
+                 linkLine=RNR_LINK_LINE, languageCode="en", businessName="RnR Electrician",
+                 jobKey="job-20260425-0029", songKey="job-20260425-0029", mediaType="photo")
+    monkeypatch.setattr(runner, "_gbp_link_line", lambda e: pytest.fail("must not look up YouTube"))
+
+    _run_gbp()
+
+    (call,) = gbp_calls["create"]
+    assert call["summary"] == "Panel upgrade done right\n\n" + RNR_LINK_LINE
+    assert call["language_code"] == "en" and call["call_to_action_type"] == "CALL"
+    (done,) = _states(fake_s3)["done"]
+    assert done["result"]["linkLine"] == RNR_LINK_LINE
+
+
+def test_gbp_photo_entry_unknown_outcome_names_the_business(fake_s3, social_profile_dir, gbp_calls):
+    _enqueue_gbp(NOW - timedelta(minutes=5), businessKey="rnr-electrician", linkLine=RNR_LINK_LINE,
+                 languageCode="en", businessName="RnR Electrician")
+    gbp_calls["outcome"] = _transient()
+
+    _run_gbp()
+
+    (failed,) = _states(fake_s3)["failed"]
+    assert "check the RnR Electrician Business Profile posts" in failed["lastError"]
+
+
+def test_gbp_link_line_without_language_or_name_uses_the_defaults(fake_s3, social_profile_dir, gbp_calls):
+    _enqueue_gbp(NOW - timedelta(minutes=5), linkLine=RNR_LINK_LINE)
+    gbp_calls["outcome"] = _transient()
+
+    _run_gbp()
+
+    assert gbp_calls["create"][0]["language_code"] == "es"
+    (failed,) = _states(fake_s3)["failed"]
+    assert "check the El Cuis Business Profile posts" in failed["lastError"]
+
+
 def test_main_registers_gbp_publisher(monkeypatch):
     seen = {}
     monkeypatch.setattr(runner, "run_once", lambda *, now, publishers: seen.update(publishers) or

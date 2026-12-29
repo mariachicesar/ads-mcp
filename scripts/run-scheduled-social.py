@@ -114,16 +114,19 @@ def publish_gbp_entry(entry: dict[str, Any]) -> dict[str, Any]:
         required_keys=("client_id", "client_secret", "refresh_token", "gbp_account_id",
                        "gbp_location_id"),
         tool="run-scheduled-social")
-    link_line = _gbp_link_line(entry)
+    # photo-job entries carry their own link line; song entries look up YouTube / the website
+    link_line = entry["linkLine"] if "linkLine" in entry else _gbp_link_line(entry)
     try:
         post = create_post(
             config, summary=entry["summary"] + "\n\n" + link_line, topic_type="STANDARD",
-            call_to_action_type="CALL", media_url=media_queue.presigned_get(entry["imageKey"]), language_code="es")
+            call_to_action_type="CALL", media_url=media_queue.presigned_get(entry["imageKey"]),
+            language_code=entry.get("languageCode", "es"))
     except AdsMcpError as exc:
         if exc.retryable and exc.error_code != "UPSTREAM_AUTH_ERROR":
             # 5xx on a non-idempotent POST: the post may exist; retrying could duplicate it
-            raise UnknownOutcome("Google Business Profile returned a server error; check the El Cuis Business "
-                                 "Profile posts before re-scheduling this post") from exc
+            raise UnknownOutcome("Google Business Profile returned a server error; check the "
+                                 f"{entry.get('businessName', 'El Cuis')} Business Profile posts before "
+                                 "re-scheduling this post") from exc
         raise
     return {"resourceName": post.get("resourceName"), "searchUrl": post.get("searchUrl"), "linkLine": link_line}
 
