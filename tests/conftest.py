@@ -1,5 +1,6 @@
 from __future__ import annotations
 
+import json
 import os
 from pathlib import Path
 from typing import Any
@@ -77,3 +78,15 @@ def profile(social_profile_dir) -> dict:
     from shared.social_profile import load_profile
 
     return load_profile("el-cuis")
+
+
+@pytest.fixture
+def demo_profile(social_profile_dir):
+    """Write the demo-client profile, with any overrides, into the test profiles dir."""
+    def write(**overrides) -> dict:
+        src = Path(__file__).resolve().parent / "fixtures" / "social_profiles" / "demo-client.json"
+        data = {**json.loads(src.read_text(encoding="utf-8")), **overrides}
+        (social_profile_dir / "demo-client.json").write_text(json.dumps(data), encoding="utf-8")
+        return data
+
+    return write
