@@ -28,3 +28,9 @@ def test_live_profile_is_well_formed(path):
     kinds = social_profile.media_kinds(profile)                       # raises on an unknown kind
     assert set(profile.get("videoPlatforms", [])) <= set(profile["platforms"])
     assert "videoPlatforms" not in profile or "videos" in kinds
+
+
+def test_rnr_live_profile_writes_english():
+    profile = json.loads((LIVE_DIR / "rnr-electrician.json").read_text(encoding="utf-8"))
+
+    assert profile.get("language") == "en"
