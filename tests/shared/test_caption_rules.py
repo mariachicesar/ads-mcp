@@ -157,9 +157,12 @@ def test_rnr_profile_blocks_the_short_city_names():
     from pathlib import Path
 
     root = Path(__file__).resolve().parents[2]
-    live = (root / "social/profiles/rnr-electrician.json").read_text(encoding="utf-8")
-    assert live == (root / "tests/fixtures/social_profiles/rnr-electrician.json").read_text(encoding="utf-8")
-    assert {"NoHo", "DTLA", "WeHo", "K-Town", "Ktown"} <= set(json.loads(live)["blockedCities"])
+    live = json.loads((root / "social/profiles/rnr-electrician.json").read_text(encoding="utf-8"))
+    frozen = json.loads((root / "tests/fixtures/social_profiles/rnr-electrician.json").read_text(encoding="utf-8"))
+    # The fixture stays a Google-only photo client; everything but where it posts must match the live profile.
+    where = {"platforms", "platformStarts", "media", "videoPlatforms"}
+    assert {k: v for k, v in live.items() if k not in where} == {k: v for k, v in frozen.items() if k not in where}
+    assert {"NoHo", "DTLA", "WeHo", "K-Town", "Ktown"} <= set(live["blockedCities"])
 
 
 DEMO = {"phone": "555-010-0199", "alwaysHashtags": ["#plumber", "#demoplumbing"]}

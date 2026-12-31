@@ -63,25 +63,29 @@ New Meta Business Portfolios may temporarily prevent partner assignment. Do not 
 
 Use this when a client wants scheduled posts on their Facebook Page or Instagram. It needs no ad account.
 
-**How the project logs in to Meta.** One agency System User token on the agency developer app. It does not expire. There is no Facebook login to re-run and no per-client app. A client is connected by assigning the client's Page and Instagram account to that System User. The token itself does not change. (Checked 2026-12-28: token type `SYSTEM_USER`, scopes include `pages_show_list`, `pages_manage_posts`, `instagram_content_publish`, not limited to named assets.)
+**How the project logs in to Meta.** Each client has its own System User and token, stored in that client's own secret. New clients get a System User in the agency portfolio (RD Tech Bridge, 1101452559726755) named `<client>-publisher`, using the agency app RD Tech Marketing (29590754547180408, live). It is assigned only that client's Page and Instagram account, so one client's login cannot reach another's. El Cuis is the exception: its login is `ElCuisAds`, in the Mariachi El Cuis portfolio, with the app Mariachi-El-Cuis-MCP (1847082672946045). Do not share another client's assets with that portfolio.
 
-**Steps (the account owner does these in Meta; menu names can move):**
+This replaces the earlier rule "one agency System User token serves every client" (corrected 2026-12-31). The token once taken for an agency token belongs to the El Cuis portfolio.
 
-1. In Business Settings of the portfolio that owns the agency app and System User, add the client's Page: Accounts, Pages, Add. A Page admin approves it if the person adding it is not one.
-2. Add the client's Instagram account: Accounts, Instagram accounts, Add, and log in as that account.
-3. Make the Instagram account a professional account (Business or Creator) and link it to the Page (Page settings, Linked accounts, Instagram).
-4. Assign both to the System User: Users, System users, pick the System User, Assign assets. Give the Page and the Instagram account content permissions (create and manage content).
+**Steps (done in Meta Business Settings; menu names can move):**
 
-If the client owns the Page in their own portfolio, they add the agency portfolio as a partner for the Page and Instagram account instead of step 1 and 2. Then do step 4.
+1. The client keeps ownership. In the portfolio that owns the Page and Instagram account, share both with the agency portfolio as a partner, with Content and Insights only. The Instagram account must be a professional account linked to the Page.
+2. In the agency portfolio, create the System User with Employee access.
+3. Assign it only that Page and Instagram account, Content and Insights only. Use Assign assets. The Manage button has removed Content without warning, so check the access line after any change.
+4. Give the System User access to the agency app (Test app is enough to generate a token).
+5. The user generates the token: expiry Never, with `pages_show_list`, `pages_read_engagement`, `pages_manage_posts`, `instagram_basic`, `instagram_content_publish`, `read_insights`, `instagram_manage_insights`.
+
+Use the Page id shown in Business Settings. The number in a `profile.php?id=` URL is a profile id, and the Graph API does not accept it.
 
 **Verify before anything is stored or queued (read-only):**
 
 - The Page id answers with its name and an `instagram_business_account` when read with the System User token.
 - A Page access token can be fetched for that Page id.
+- The token sees that client's Page and no other.
 
 Only after both pass:
 
-1. Store the client's Meta config as its own secret at the client platform secret path (`page_id`, `instagram_user_id`, and the shared app and token values). Never put a token in chat, the repo or a shared `.env`.
+1. Store the client's Meta config as its own secret at the client platform secret path (`access_token`, `app_id`, `app_secret`, `api_version`, `page_id`, `instagram_user_id`). Never put a token in chat, the repo or a shared `.env`.
 2. Set `meta-ads` to enabled in `clients/<key>.json`.
 3. Add `facebook` and `instagram` to `platforms` in `social/profiles/<key>.json` with `scripts/social-enable-platform.py`. Run it once per platform, with `--dry-run` first.
    - Add `--backfill` if jobs already posted elsewhere (for example on Google) should also go to Facebook and Instagram. Without it, jobs already in the posting log are never offered there.
@@ -90,14 +94,14 @@ Only after both pass:
 
 Each of these four is a write. Show a dry-run plan and get approval first.
 
-**If the token still cannot see the Page after step 4:** generate a new token for the same System User with the same scopes and replace it in Secrets Manager. If Meta refuses an assignment (new portfolios can be blocked from sharing assets for a while), record what it says and do not work around it.
+**If the token cannot see the Page:** check the System User's access line first, then generate a new token for the same System User with the same permissions and replace it in Secrets Manager. If Meta refuses an assignment (new portfolios can be blocked from sharing assets for a while), record what it says and do not work around it.
 
 Known client accounts:
 
 | Client | Facebook Page id | Instagram | Status |
 | --- | --- | --- | --- |
 | El Cuis | in the `el-cuis` Meta secret | @mariachielcuis | Connected |
-| RnR Electrician | 61563439975837 | @rnr_sparky | Not yet assigned to the System User (2026-12-28) |
+| RnR Electrician | 397649320091091 | @rnr_sparky | Connected 2026-12-31 through `rnr-publisher`. Reads and insights verified. Publishing not yet proven: the portfolio "Albert" owns the accounts, so Meta may ask for App Review |
 
 ## Campaign Dry Run
 

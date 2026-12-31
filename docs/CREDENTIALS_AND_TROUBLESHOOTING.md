@@ -167,9 +167,10 @@ fresh dry run plus execute per platform.
 
 ## 10. RnR Electrician photo job posts
 
-RnR posts job photos, not videos. The flow runs through `.claude/skills/schedule-posts/SKILL.md`
-(`schedule-posts rnr-electrician`). Only Google Business Profile is connected. Facebook and
-Instagram stay off for RnR until the steps in `docs/META_CLIENT_ONBOARDING_RUNBOOK.md` are done.
+RnR posts job photos, and videos to Facebook and Instagram only. The flow runs through
+`.claude/skills/schedule-posts/SKILL.md` (`schedule-posts rnr-electrician`). Google Business Profile
+is live. Facebook and Instagram were switched on 2026-12-31 with RnR's own Meta login; queue one test
+post on each and wait until the user has seen it before any batch.
 The local `meta-ads` server needs Pillow for photo posts. To add a client or a platform, see
 `docs/SOCIAL_CLIENT_ONBOARDING.md`.
 
