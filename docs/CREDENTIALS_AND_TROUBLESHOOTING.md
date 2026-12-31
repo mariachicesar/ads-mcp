@@ -198,4 +198,7 @@ user confirms all of these on EC2:
 the RnR Business Profile before queuing more.
 
 Record it here when the user has confirmed the checklist and has seen the first post:
-not confirmed yet (2026-12-28).
+confirmed 2026-12-30. The EC2 checklist was verified on 2026-12-28 (hashes match merge commit
+0d6b41f, `gbp` enabled in the client file, the RnR GBP secret readable from EC2). The first
+post (job-20251203-0229) went out on 2026-12-30 at 6:00 PM Pacific, and the user checked it on
+the Business Profile: photo, text, link and Call button were all good.
