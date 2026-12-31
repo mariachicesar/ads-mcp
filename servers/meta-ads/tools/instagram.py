@@ -156,7 +156,8 @@ def list_scheduled_social(request: ToolRequest, request_id: str | None) -> dict:
     unknown = [s for s in states if s not in media_queue.STATES]
     if unknown:
         raise _invalid(f"Unknown states {unknown}; use {list(media_queue.STATES)}.", tool)
-    entries = [_public(e) for e in media_queue.list_entries(states=states, business_key=request.businessKey)]
+    entries = [_public(e) for e in media_queue.list_entries(states=states, business_key=request.businessKey)
+               if not e.get("_invalid")]
     return build_success_response(
         service=SERVICE_NAME, tool=tool, mode="read", business_key=request.businessKey, request_id=request_id,
         summary=f"{len(entries)} scheduled social post(s) in states {list(states)}.", data={"entries": entries},

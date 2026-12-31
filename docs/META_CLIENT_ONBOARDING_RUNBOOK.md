@@ -83,7 +83,9 @@ Only after both pass:
 
 1. Store the client's Meta config as its own secret at the client platform secret path (`page_id`, `instagram_user_id`, and the shared app and token values). Never put a token in chat, the repo or a shared `.env`.
 2. Set `meta-ads` to enabled in `clients/<key>.json`.
-3. Add `facebook` and `instagram` to `platforms` in `social/profiles/<key>.json` with `scripts/social-enable-platform.py`.
+3. Add `facebook` and `instagram` to `platforms` in `social/profiles/<key>.json` with `scripts/social-enable-platform.py`. Run it once per platform, with `--dry-run` first.
+   - Add `--backfill` if jobs already posted elsewhere (for example on Google) should also go to Facebook and Instagram. Without it, jobs already in the posting log are never offered there.
+   - Decide before the real run. The script refuses to run again for a platform it has already added, so the choice cannot be changed with it.
 4. Deploy, then queue one test post per platform and wait until the owner sees it.
 
 Each of these four is a write. Show a dry-run plan and get approval first.

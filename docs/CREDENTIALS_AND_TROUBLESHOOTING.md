@@ -187,10 +187,20 @@ The local `meta-ads` server needs Pillow for photo posts. To add a client or a p
 - Deploy order: `shared/` goes to EC2 before or together with `scripts/run-scheduled-social.py`,
   and an import check of the runner is run on EC2 before the next timer tick (the command is in
   `docs/SOCIAL_CLIENT_ONBOARDING.md` section 5). A runner that loads an old
-  `shared/runtime_config.py` fails every Instagram Reel.
-- Known gap: if the response to the last call of a Facebook video or Facebook Reel upload is lost,
-  the post is marked failed and offered again, although it may be live. Check the Page by hand
-  before rescheduling such a video.
+  `shared/runtime_config.py` stops at start with "shared/ is older than the runner". It then
+  posts nothing for any client, and queue entries stay pending until `shared/` is deployed. Compare
+  the hashes (section 5) of `scripts/run-scheduled-social.py`, `shared/runtime_config.py` and
+  `shared/meta_photo_publish.py`.
+- Unknown outcome of a Facebook video or Reel sent with a `post_key` (photo-job clients): if Meta
+  does not clearly refuse the upload (a timeout, a server error, a lost response), the post stays
+  logged as queued and is not offered again. Look in Meta Business Suite, Content, Scheduled, and on
+  the Page if the slot has passed. A scheduled video is not on the Page before its slot. For a Page
+  video, `meta_ads_list_scheduled_page_videos` shows it too. If it is there, nothing more is needed.
+  If it is not, it is stuck: there is no tool yet to release it. A post marked failed is a definite
+  failure and can be planned again.
+- Known gap, only for calls without a `post_key` (`el-cuis`): a lost response on a Facebook video or
+  Reel still marks the post failed and offers it again, although it may be scheduled. Check Meta
+  Business Suite, Content, Scheduled, before rescheduling such a video.
 
 **EC2 checklist before the first real RnR post.** A matching runner hash is not enough. The
 user confirms all of these on EC2:

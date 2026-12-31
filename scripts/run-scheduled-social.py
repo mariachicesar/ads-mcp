@@ -14,6 +14,7 @@ Exit codes: 0 = nothing failed this run, 1 = at least one post failed.
 """
 from __future__ import annotations
 
+import inspect
 import logging
 import sys
 from datetime import datetime, timedelta, timezone
@@ -36,6 +37,11 @@ from shared.meta_photo_publish import (  # noqa: E402
 )
 from shared.runtime_config import load_meta_ads_config  # noqa: E402
 from shared.social_profile import load_profile  # noqa: E402
+
+# An older loader would fail inside the publisher, after the entry is claimed, and lose the post.
+if "organic" not in inspect.signature(load_meta_ads_config).parameters:
+    sys.exit("shared/ is older than the runner: load_meta_ads_config in shared/runtime_config.py has no 'organic' "
+             "parameter. Deploy shared/ and run again. No queue entry was touched.")
 
 log = logging.getLogger("run-scheduled-social")
 

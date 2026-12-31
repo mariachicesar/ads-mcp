@@ -45,6 +45,7 @@ Rules:
 - A platform not in `platforms` is refused.
 - `media` is `"videos"`, `"photo-jobs"` or both.
 - A client that posts photo jobs can post videos to Facebook and Instagram only. Set `videoPlatforms` so it lists no other platform.
+- Videos to Google Business Profile are supported for `el-cuis` only for now. For any other videos-only client, leave `gbp` out of `videoPlatforms`: the tool would queue the post, but the runner refuses it because it has no link line, marks it failed, and the next scan offers it again.
 
 After editing, run `python -m pytest tests/shared/test_live_social_profiles.py`.
 
@@ -65,8 +66,8 @@ The script changes `platforms` and `platformStarts` only. Edit `media` and `vide
 
 ## 5. Deploy checklist before the first post on a platform
 
-- [ ] The repo tree on EC2 matches the commit (hash check, `docs/CREDENTIALS_AND_TROUBLESHOOTING.md` section 5), including `scripts/run-scheduled-social.py`, `shared/` and the profile.
-- [ ] `shared/` went to EC2 before or together with the runner. A runner that loads an old `shared/runtime_config.py` fails every Instagram Reel.
+- [ ] The repo tree on EC2 matches the commit (hash check, `docs/CREDENTIALS_AND_TROUBLESHOOTING.md` section 5), including `scripts/run-scheduled-social.py`, `shared/` (check `shared/runtime_config.py` and `shared/meta_photo_publish.py`) and the profile.
+- [ ] `shared/` went to EC2 before or together with the runner. A runner that loads an old `shared/runtime_config.py` stops at start and posts nothing for any client until `shared/` is deployed.
 - [ ] An import check of the runner passed on EC2 before the next timer tick. It posts nothing:
   `cd /opt/ads-mcp && .venv/bin/python -c "import runpy; runpy.run_path('scripts/run-scheduled-social.py', run_name='import_check')"`
 - [ ] The client file on EC2 has the platform enabled.
@@ -82,6 +83,7 @@ Then queue one test post per platform, and wait until the owner sees it.
 |-------|-------------------------|
 | A photo entry | Fails with an error and posts nothing |
 | A Facebook entry | Fails with "no publisher for platform 'facebook'" |
-| An Instagram photo entry | Fails with `KeyError: 'videoKey'` and stays logged as queued |
+| An Instagram photo entry, Meta secret without `ad_account_id` (posting only) | Fails because the Meta config is incomplete. It is marked failed and offered again |
+| An Instagram photo entry, full Meta secret | Fails with `KeyError: 'videoKey'` and stays logged as queued |
 
-A job that stays logged as queued is not offered again, and there is no tool yet to release it. So deploy first.
+Nothing is posted in any of these cases. A job that stays logged as queued is not offered again, and there is no tool yet to release it. So deploy first.

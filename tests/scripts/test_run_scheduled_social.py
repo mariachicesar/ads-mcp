@@ -881,3 +881,18 @@ def test_main_uses_the_publishers_table(monkeypatch):
                         {"published": 0, "retried": 0, "failed": 0, "skipped": 0})
     runner.main()
     assert seen == runner.PUBLISHERS
+
+
+def test_runner_refuses_to_start_with_an_older_runtime_config(fake_s3, monkeypatch):
+    _enqueue(NOW - timedelta(minutes=5))
+    before = dict(fake_s3.objects)
+
+    def old_loader(*, business_key, tool=None):
+        raise AssertionError("must not be called")
+
+    monkeypatch.setattr("shared.runtime_config.load_meta_ads_config", old_loader)
+    module = importlib.util.module_from_spec(_SPEC)
+    with pytest.raises(SystemExit) as exc:  # at import, so the documented import check fails too
+        _SPEC.loader.exec_module(module)
+    assert "shared/" in str(exc.value.code) and "older than the runner" in str(exc.value.code)
+    assert fake_s3.objects == before  # nothing was claimed

@@ -253,3 +253,12 @@ def test_dropped_or_baseline_video_is_hidden(tmp_path):
     photo_jobs.save_manifest(str(tmp_path), {"jobs": {}, "dropped": [sha]})
     r = photo_jobs.find_new_jobs({**BOTH, "baselineCutoff": "2025-01-01T00:00:00Z"}, EMPTY, folder=str(tmp_path))
     assert r["videos"] == [] and r["baselineCount"] == 1
+
+
+def test_video_is_offered_only_where_the_tools_accept_it(tmp_path):
+    _video(tmp_path, "PXL_20260425_004000000.mp4")
+    profile = {k: v for k, v in BOTH.items() if k != "videoPlatforms"}
+    [video] = photo_jobs.find_new_jobs(profile, EMPTY, folder=str(tmp_path))["videos"]
+    assert video["missingPlatforms"] == ["facebook", "instagram"]
+    gbp_only = {**profile, "platforms": ["gbp"]}
+    assert photo_jobs.find_new_jobs(gbp_only, EMPTY, folder=str(tmp_path))["videos"] == []

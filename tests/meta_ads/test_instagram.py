@@ -373,3 +373,15 @@ def test_a_photo_job_key_is_refused_for_a_reel(ig_env, demo_profile, tmp_path):
     with pytest.raises(AdsMcpError, match="videoKey") as exc:
         instagram.schedule_instagram_reel(_demo_req(payload), None)
     assert exc.value.error_code == "REQUEST_INVALID" and ig_env["s3"].objects == {}
+
+
+def test_list_skips_unreadable_entries(ig_env):
+    _, entry_id = _queued(state="failed")
+    bad = "queue/pending/20261113T0200Z-bad.json"
+    ig_env["s3"].objects[bad] = b"{not json"
+    media_queue.quarantine(bad, "unreadable entry")  # leaves the raw entry and a .reason.txt in failed/
+
+    r = instagram.list_scheduled_social(_req({"states": ["failed"]}), None)
+
+    assert [e["id"] for e in r["data"]["entries"]] == [entry_id]
+    assert r["summary"].startswith("1 scheduled")

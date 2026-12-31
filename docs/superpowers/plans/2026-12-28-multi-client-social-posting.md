@@ -996,7 +996,7 @@ Expected: about 33 jobs, 0 videos, 3 skipped. Report the real numbers.
 
 None of this is a task for an implementer. Each write below needs a dry-run plan and the user's approval first (CLAUDE.md rules 7, 8 and 10).
 
-1. **Deploy the code first.** El Cuis has posts queued. Deploy between runner ticks and away from an El Cuis slot (Tue and Thu 7 PM, weekends 10 AM and 5 PM Pacific): `bash scripts/deploy.sh`. Then compare hashes as in CREDENTIALS doc section 5 for `scripts/run-scheduled-social.py` and `shared/meta_photo_publish.py`. Check the next El Cuis post goes out.
+1. **Deploy the code first.** El Cuis has posts queued. Deploy between runner ticks and away from an El Cuis slot (Tue and Thu 7 PM, weekends 10 AM and 5 PM Pacific): `bash scripts/deploy.sh`. Then compare hashes as in CREDENTIALS doc section 5 for `scripts/run-scheduled-social.py`, `shared/runtime_config.py` and `shared/meta_photo_publish.py`. Check the next El Cuis post goes out.
 2. **The user connects RnR in Meta.** In Meta Business Settings, add the RnR Page (id 61563439975837) and @rnr_sparky, make @rnr_sparky a professional account linked to the Page, and assign both to the agency System User with content permissions. Steps are in `docs/META_CLIENT_ONBOARDING_RUNBOOK.md`, Organic Posting Access.
 3. **Verify, read-only.** Run where the El Cuis Meta secret is readable (on EC2: `cd /opt/ads-mcp && .venv/bin/python -c "..."`). It prints the Page name, the linked Instagram id and `True`; it prints no token:
 

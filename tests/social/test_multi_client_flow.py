@@ -64,6 +64,7 @@ def test_one_job_goes_to_three_platforms_with_only_this_clients_text(
     monkeypatch.setattr(meta, "get_page_access_token", lambda *a, **k: "page-tok")
     monkeypatch.setattr(meta, "get_instagram_user_id", lambda *a, **k: "178")
     monkeypatch.setattr(meta, "check_instagram_publish_access", lambda *a, **k: (True, "ok", "demo"))
+    monkeypatch.setattr(meta, "_graph_request", lambda *a, **k: {"name": "Demo Plumbing Page", "instagram_business_account": {"id": "178"}})
 
     def scan():
         return social.find_new_jobs(_req(), None)["data"]

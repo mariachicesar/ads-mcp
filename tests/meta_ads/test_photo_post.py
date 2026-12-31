@@ -33,6 +33,7 @@ def env(monkeypatch, fake_s3, demo_profile, tmp_path):
     monkeypatch.setattr(mod, "get_page_access_token", lambda *a, **k: "page-tok")
     monkeypatch.setattr(mod, "get_instagram_user_id", lambda *a, **k: "178")
     monkeypatch.setattr(mod, "check_instagram_publish_access", lambda *a, **k: (True, "ok", "demo"))
+    monkeypatch.setattr(mod, "_graph_request", lambda *a, **k: {"name": "Demo Plumbing Page", "instagram_business_account": {"id": "178"}})
     return {"s3": fake_s3, "mod": mod, "tmp": tmp_path}
 
 
@@ -310,3 +311,39 @@ def test_mcp_server_starts_without_pillow(monkeypatch):
     monkeypatch.setitem(sys.modules, "shared.photo_prepare", None)
     server = load_service_module("meta-ads", "mcp_server")
     assert server.meta_ads_schedule_instagram_reel is not None and server.meta_ads_schedule_photo_post is not None
+
+
+def _graph(monkeypatch, mod, row):
+    calls = []
+
+    def graph_request(config, method, path, *, params=None, tool=None, **kw):
+        calls.append((method, path))
+        if isinstance(row, Exception):
+            raise row
+        return row
+
+    monkeypatch.setattr(mod, "_graph_request", graph_request)
+    return calls
+
+
+def test_account_rules_name_the_page(env):
+    r = env["mod"].schedule_photo_post(_req(_payload(env["tmp"], "facebook")), None)
+    assert "Demo Plumbing Page" in _message(r, "facebook-page") and "999" in _message(r, "facebook-page")
+    r = env["mod"].schedule_photo_post(_req(_payload(env["tmp"], "instagram")), None)
+    assert "Demo Plumbing Page" in _message(r, "instagram-linked")
+
+
+@pytest.mark.parametrize("linked", [{"instagram_business_account": {"id": "555"}}, {}])
+def test_instagram_account_of_another_page_is_blocked(env, monkeypatch, linked):
+    calls = _graph(monkeypatch, env["mod"], {"name": "Demo Plumbing Page", **linked})
+    r = env["mod"].schedule_photo_post(_req(_payload(env["tmp"], "instagram")), None)
+    assert _failed(r) == {"instagram-linked"} and not r.get("approvalId")
+    assert "178" in _message(r, "instagram-linked") and "Demo Plumbing Page" in _message(r, "instagram-linked")
+    assert calls == [("GET", "999")]
+
+
+@pytest.mark.parametrize("platform,rule", [("facebook", "facebook-page"), ("instagram", "instagram-linked")])
+def test_unreadable_page_blocks(env, monkeypatch, platform, rule):
+    _graph(monkeypatch, env["mod"], AdsMcpError(status_code=502, error_code="UPSTREAM_ERROR", message="no such Page"))
+    r = env["mod"].schedule_photo_post(_req(_payload(env["tmp"], platform)), None)
+    assert _failed(r) == {rule} and "no such Page" in _message(r, rule)

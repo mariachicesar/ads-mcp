@@ -25,7 +25,12 @@ from shared.caption_rules import (
 )
 from shared.errors import AdsMcpError
 from shared.job_post import JOB_KEY_RE, duplicate_checks, photo_path
-from shared.meta_ads_client import check_instagram_publish_access, get_instagram_user_id, get_page_access_token
+from shared.meta_ads_client import (
+    _graph_request,
+    check_instagram_publish_access,
+    get_instagram_user_id,
+    get_page_access_token,
+)
 from shared.models import ToolRequest
 from shared.responses import build_change, build_rule_check
 from shared.runtime_config import load_meta_ads_config
@@ -117,19 +122,30 @@ def _prepare(platform: str, files: list[str]) -> tuple[list[dict[str, Any]], dic
         "" if ok else f" {LABELS[platform]} needs each photo to be {limits}."))
 
 
+def _page(config: dict[str, Any], page_id: str, tool: str) -> dict[str, Any]:
+    """The configured Page's name and linked Instagram account."""
+    return _graph_request(config, "GET", page_id, params={"fields": "name,instagram_business_account"}, tool=tool)
+
+
 def _facebook_check(config: dict[str, Any], page_id: str, tool: str) -> dict[str, Any]:
     try:
         token = get_page_access_token(config, page_id=page_id, tool=tool)
+        name = _page(config, page_id, tool).get("name") if token else None
     except AdsMcpError as exc:
         return _rule("facebook-page", False, exc.message)
-    return _rule("facebook-page", bool(token), f"Posts to the configured Page {page_id}." if token else
+    return _rule("facebook-page", bool(token), f"Posts to the configured Page {name} ({page_id})." if token else
                  f"Meta returned no Page access token for {page_id}.")
 
 
 def _instagram_check(config: dict[str, Any], page_id: str, tool: str) -> tuple[str | None, dict[str, Any]]:
-    """(Instagram user id or None, "instagram-linked" rule check), as in schedule_instagram_reel."""
+    """(Instagram user id or None, "instagram-linked" rule check).
+
+    One token can post to every client's account, so a stored instagram_user_id must be the
+    account linked to the configured Page.
+    """
     try:
         ig_user_id = get_instagram_user_id(config, page_id=page_id, tool=tool)
+        page = _page(config, page_id, tool) if ig_user_id else {}
     except AdsMcpError as exc:
         return None, _rule("instagram-linked", False,
                            f"Could not look up the Page's Instagram account: {exc.message}")
@@ -137,8 +153,14 @@ def _instagram_check(config: dict[str, Any], page_id: str, tool: str) -> tuple[s
         return None, _rule("instagram-linked", False,
                            "No Instagram professional account is linked to the configured Page "
                            "(or the token lacks instagram_basic).")
+    linked = (page.get("instagram_business_account") or {}).get("id")
+    if str(linked) != ig_user_id:
+        return ig_user_id, _rule("instagram-linked", False,
+                                 f"Instagram account {ig_user_id} is not the one linked to the configured Page "
+                                 f"{page.get('name')} ({page_id}), which has {linked or 'none'}. Check "
+                                 "instagram_user_id and page_id in the client's Meta config.")
     ok, message, _ = check_instagram_publish_access(config, ig_user_id=ig_user_id, tool=tool)
-    return ig_user_id, _rule("instagram-linked", ok, message)
+    return ig_user_id, _rule("instagram-linked", ok, f"{message} Linked to Page {page.get('name')} ({page_id}).")
 
 
 def _length_check(platform: str, published: str) -> dict[str, Any]:

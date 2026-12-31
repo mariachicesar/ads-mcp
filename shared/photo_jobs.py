@@ -17,7 +17,7 @@ from typing import Any
 from zoneinfo import ZoneInfo
 
 from shared import scheduling
-from shared.social_profile import media_kinds, video_platforms
+from shared.social_profile import media_kinds, platform_problem
 from shared.social_scan import INSTAGRAM_MAX_BYTES
 
 IMAGE_EXTENSIONS = (".jpg", ".jpeg", ".png")
@@ -200,6 +200,8 @@ def find_new_jobs(profile: dict[str, Any], ledger: dict[str, Any], *, folder: st
         if missing:
             job["photos"].sort(key=lambda p: p["capturedAt"])
             result.append({**job, "missingPlatforms": missing})
+    # Only where the schedule tools accept this client's videos.
+    accepts_videos = [p for p in profile["platforms"] if platform_problem(profile, p, "videos") is None]
     videos: list[dict[str, Any]] = []
     video_keys = set(records)
     for captured, clip in sorted(clips.values(), key=lambda item: item[0]):
@@ -210,7 +212,7 @@ def find_new_jobs(profile: dict[str, Any], ledger: dict[str, Any], *, folder: st
         key = sha_to_record.get(sha) or _free_key(video_key, captured, video_keys.__contains__)
         video_keys.add(key)
         queued = _queued_platforms(records, queue_entries, key, {sha})
-        missing = [p for p in video_platforms(profile) if p not in queued and key not in excluded.get(p, ())]
+        missing = [p for p in accepts_videos if p not in queued and key not in excluded.get(p, ())]
         if not missing:
             continue
         # The job photographed closest to the video, if any photo is within the job gap.

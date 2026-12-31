@@ -48,7 +48,7 @@ Then call `social_find_new_jobs(business_key="<key>", previews=true)` (server `s
 - List `skipped` files and why.
 - A `jobKey` or `videoKey` is only an id. Do not read the date or time of the work from it.
 
-Then check every video in `videos` for a failed Facebook post. Look in the posting log you just read, at `data.songs[<videoKey>].platforms.facebook`. This covers Facebook Reels and Page videos. If its `state` is `failed`, the video may be live even so: the response to the last upload call can be lost. Ask the user to check the Facebook Page, and hold the video until they answer. If it is on the Page, do not schedule it to Facebook again.
+Then check every video in `videos` for a failed Facebook post. Look in the posting log you just read, at `data.songs[<videoKey>].platforms.facebook`. This covers Facebook Reels and Page videos. If its `state` is `failed`, Meta refused the post or nothing was uploaded. It is a definite failure: report it, and plan the video for Facebook again. A video whose outcome is unknown stays `queued`, so the scan does not offer it for Facebook.
 
 ### 3. Look at the media
 Read the `preview` of every photo of every job, not the original. The preview is a small copy. Read the original (`file`) only when a detail matters: a possible face, licence plate, house number or document. If a photo has a `previewError`, tell the user and do not pick it as the cover.
@@ -124,6 +124,7 @@ One block per job or video:
 - Title, and the platforms.
 - The cover and the other photos in order, or the video file name.
 - One text per platform, as it will be published.
+- For each Facebook and Instagram post, the account it goes to: the Page name and, for Instagram, the @handle. For photo posts, both are in the `facebook-page` and `instagram-linked` messages. For an Instagram Reel, the @handle is in `instagram-linked`. For a Facebook Reel, `page-is-configured` gives only the Page id: show the id, and the Page name if a photo post in this batch shows the same id. If a name or handle is not this client's, stop and say so.
 - Rule checks.
 
 Add notes: guessed groupings, items proposed to drop (approving the batch agrees to drop them), held items, skipped files, data tools that failed, and any platform the user asked for that is not set up. Ask "Approve this batch?" and WAIT for one explicit batch approval.
@@ -151,9 +152,13 @@ First check the deploy checklist and one-post-first rules in Hard rules. Approva
 3. Otherwise execute immediately: the same call with the same arguments, plus `approval_id` from that fresh dry run.
 
 ### 11. Handle results
-- A platform error: report it. The log marks that platform `failed`, and the next run offers it again.
+- A platform error: report it. The log marks that platform `failed`, and the next run offers it again. The exception is a Facebook Reel or Page video whose error says the outcome is unknown (below).
 - Unknown outcome (runner `lastError` says "stale processing", asks to check before re-scheduling, or is an unexpected exception): the post may already be live. It stays logged as queued, so scans do not offer it again and `job-not-queued` blocks it. There is no tool yet to release it. Tell the user this and ask them to check by hand: the Business Profile, the Facebook Page or the Instagram account. If the post is not there, report it as stuck. Do not work around it (no new key, no copied or edited files, no edits to the log).
-- Known gap for a Facebook video or Reel: if the response to the last upload call is lost, the post is marked `failed` and offered again, although it may be live. Ask the user to check the Page before you reschedule it. Step 2 does this check on later runs.
+- Unknown outcome of a Facebook Reel or Page video (the tool's error says "The outcome is unknown"): the video may already be scheduled at Meta. It stays logged as queued, so it is not offered again. Do not run the tool again for it.
+  - Ask the user to look in Meta Business Suite, Content, Scheduled. A scheduled video is not on the Page before its slot. If the slot has passed, they check the Page too.
+  - For a Page video, also call `meta_ads_list_scheduled_page_videos(business_key="<key>")`. It cannot show a Reel whose outcome is unknown, so a Reel missing from that list proves nothing.
+  - If the video is there, nothing more is needed. If it is not, report it as stuck. There is no tool yet to release it. Do not work around it.
+  - If the error also says the posting log was not updated, a scan may offer the video again. Hold it until the user has checked.
 - A result with `ledgerWarning`: the post is queued but the log was not written. Do not approve it twice.
 
 ### 12. Finish

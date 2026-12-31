@@ -6,7 +6,7 @@ from datetime import datetime, timezone
 
 import pytest
 
-from shared import approval_store, social_ledger
+from shared import approval_store, photo_jobs, social_ledger
 from shared.errors import AdsMcpError
 from shared.models import ToolRequest
 from tests.fake_s3 import fake_s3  # noqa: F401  (fixture)
@@ -541,3 +541,92 @@ def test_a_photo_job_key_is_refused_for_a_page_video(tool, reel_env, demo_profil
     with pytest.raises(AdsMcpError, match="videoKey") as exc:
         getattr(publish, tool)(_demo_req(payload), None)
     assert exc.value.error_code == "REQUEST_INVALID" and reel_env["calls"] == [] and reel_env["posts"] == []
+
+
+# ── lost responses ───────────────────────────────────────────────────────────
+
+
+def _upstream(status=None, retryable=False):
+    return AdsMcpError(status_code=502, error_code="UPSTREAM_ERROR", message="boom", tool="t", retryable=retryable,
+                       details={"reason": "x", **({"httpStatus": status} if status else {})})
+
+
+def _break_upload(tool, env, monkeypatch, error):
+    """Fail the last upload call of either tool."""
+    env["finish_error"] = error
+    if tool == "schedule_page_video":
+        monkeypatch.setattr(publish, "post_video", lambda *a, **k: (_ for _ in ()).throw(error))
+
+
+def _run_failing(tool, make_req, payload):
+    dry = getattr(publish, tool)(make_req(payload), None)
+    with pytest.raises(Exception) as exc:
+        getattr(publish, tool)(make_req(payload, dry["approvalId"]), None)
+    return exc.value
+
+
+def _offered(tmp_path, profile):
+    videos = photo_jobs.find_new_jobs(profile, social_ledger.load("demo-client"), folder=str(tmp_path))["videos"]
+    return videos[0]["missingPlatforms"]
+
+
+@pytest.mark.parametrize("make_error", [
+    lambda: _upstream(retryable=True), lambda: _upstream(500), _upstream, lambda: _upstream(200),
+    lambda: _upstream(400, retryable=True), lambda: RuntimeError("socket closed")],
+    ids=["timeout", "5xx", "no-status", "error-in-200", "transient-400", "other-exception"])
+@pytest.mark.parametrize("tool", VIDEO_TOOLS)
+def test_keyed_video_with_unknown_outcome_stays_queued(tool, make_error, reel_env, fake_s3, demo_profile, monkeypatch,
+                                                       fixed_now, tmp_path):
+    profile = demo_profile()
+    _break_upload(tool, reel_env, monkeypatch, make_error())
+    raised = _run_failing(tool, _demo_req, _demo_payload(tmp_path))
+
+    assert isinstance(raised, AdsMcpError) and not raised.retryable
+    assert "unknown" in raised.message and "Meta Business Suite" in raised.message
+    assert "was not scheduled" not in str(raised.details)
+    record = social_ledger.load("demo-client")["songs"]["video-20260425-0040"]["platforms"]["facebook"]
+    assert record["state"] == "queued" and record["ref"] is None
+    assert _offered(tmp_path, profile) == ["instagram"]
+
+
+@pytest.mark.parametrize("tool", VIDEO_TOOLS)
+def test_keyed_video_refused_by_meta_is_failed_and_offered_again(tool, reel_env, fake_s3, demo_profile, monkeypatch,
+                                                                 fixed_now, tmp_path):
+    profile = demo_profile()
+    error = _upstream(400)
+    _break_upload(tool, reel_env, monkeypatch, error)
+    assert _run_failing(tool, _demo_req, _demo_payload(tmp_path)) is error
+    record = social_ledger.load("demo-client")["songs"]["video-20260425-0040"]["platforms"]["facebook"]
+    assert record["state"] == "failed"
+    assert "facebook" in _offered(tmp_path, profile)
+
+
+@pytest.mark.parametrize("tool", VIDEO_TOOLS)
+def test_keyed_video_without_a_page_token_is_failed(tool, reel_env, fake_s3, demo_profile, monkeypatch,
+                                                    fixed_now, tmp_path):
+    profile = demo_profile()
+    error = _upstream(retryable=True)               # the token is read before anything is uploaded
+    monkeypatch.setattr(publish, "get_page_access_token", lambda *a, **k: (_ for _ in ()).throw(error))
+    assert _run_failing(tool, _demo_req, _demo_payload(tmp_path)) is error
+    assert reel_env["calls"] == [] and "facebook" in _offered(tmp_path, profile)
+
+
+def test_unknown_outcome_says_when_the_log_was_not_written(reel_env, fake_s3, demo_profile, monkeypatch,
+                                                           fixed_now, tmp_path):
+    demo_profile()
+    reel_env["finish_error"] = _upstream(retryable=True)
+    monkeypatch.setattr(social_ledger, "mark", lambda *a, **k: (_ for _ in ()).throw(RuntimeError("s3 down")))
+    raised = _run_failing("schedule_page_reel", _demo_req, _demo_payload(tmp_path))
+    assert "unknown" in raised.message and "posting log was not updated" in raised.message
+
+
+@pytest.mark.parametrize("tool", VIDEO_TOOLS)
+def test_el_cuis_video_timeout_is_unchanged(tool, reel_env, fake_s3, social_profile_dir, monkeypatch,
+                                            fixed_now, tmp_path):                                  # El Cuis pin
+    error = _upstream(retryable=True)
+    _break_upload(tool, reel_env, monkeypatch, error)
+    assert _run_failing(tool, _req, _sched(tmp_path, description=GOOD)) is error
+    assert error.message == "boom" and error.retryable
+    if tool == "schedule_page_reel":
+        assert error.details["note"] == "Reel bytes were uploaded but the reel was not scheduled."
+    assert social_ledger.load("el-cuis")["songs"]["a"]["platforms"]["facebook"]["state"] == "failed"
