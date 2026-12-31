@@ -514,3 +514,30 @@ def test_mcp_video_tools_pass_post_key(name, fn, monkeypatch):
     getattr(server, name)(**args)
     getattr(server, name)(**args, post_key="video-20260425-0040")
     assert "postKey" not in seen[0] and seen[1]["postKey"] == "video-20260425-0040"
+
+
+@pytest.mark.parametrize("tool", VIDEO_TOOLS)
+def test_another_phone_number_blocks_a_page_video(tool, reel_env, fake_s3, demo_profile, fixed_now, tmp_path):
+    demo_profile()
+    caption = VIDEO_CAPTION.replace("Call 555-010-0199", "Call 555-010-0199 or 626-922-0091")
+    r = getattr(publish, tool)(_demo_req(_demo_payload(tmp_path, description=caption)), None)
+    assert "approvalId" not in r
+    assert not next(c for c in r["ruleChecks"] if c["rule"] == "phone-own")["passed"]
+
+
+@pytest.mark.parametrize("title,rule", [("Drain in Capital City", "blocked-city"),
+                                        ("Drain cleared, call 626-922-0091", "phone-own")])
+def test_page_video_title_is_checked(title, rule, reel_env, fake_s3, demo_profile, fixed_now, tmp_path):
+    demo_profile()
+    r = publish.schedule_page_video(_demo_req(_demo_payload(tmp_path, title=title)), None)
+    assert "approvalId" not in r
+    assert [c["rule"] for c in r["ruleChecks"] if not c["passed"]] == [rule]
+
+
+@pytest.mark.parametrize("tool", VIDEO_TOOLS)
+def test_a_photo_job_key_is_refused_for_a_page_video(tool, reel_env, demo_profile, fixed_now, tmp_path):
+    demo_profile()
+    payload = _demo_payload(tmp_path, postKey="job-20260425-0029", filePath=str(tmp_path / "missing.mp4"))
+    with pytest.raises(AdsMcpError, match="videoKey") as exc:
+        getattr(publish, tool)(_demo_req(payload), None)
+    assert exc.value.error_code == "REQUEST_INVALID" and reel_env["calls"] == [] and reel_env["posts"] == []

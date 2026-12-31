@@ -134,7 +134,9 @@ def schedule_page_video(request: ToolRequest, request_id: str | None) -> dict:
     rule_checks = [_page_check(config, page_id), _schedule_window_check(when)]
     if profile is not None:
         rule_checks.extend(check_caption(profile, description))
-    rule_checks.extend(job_post.video_checks(profile, request.businessKey, key, sha, description,
+    title = fields.get("title")
+    published = f"{title}\n{description}" if key and title else description  # the title is published too
+    rule_checks.extend(job_post.video_checks(profile, request.businessKey, key, sha, published,
                                              platform="facebook", label="Facebook"))
     changes = [build_change(field="page_video", label="Scheduled Page video", before=None,
                             after={**fields, "file": file}, resource_type="page_video")]

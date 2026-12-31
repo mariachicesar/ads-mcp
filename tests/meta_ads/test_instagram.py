@@ -357,3 +357,19 @@ def test_el_cuis_reel_rules_and_log_key_are_unchanged(ig_env, social_profile_dir
     assert list(social_ledger.load("el-cuis")["songs"]) == ["reel"]
     with pytest.raises(AdsMcpError, match="postKey"):
         instagram.schedule_instagram_reel(_req({**payload, "postKey": "video-20260425-0040"}), None)
+
+
+def test_another_phone_number_blocks_a_reel(ig_env, demo_profile, tmp_path):
+    demo_profile()
+    caption = VIDEO_CAPTION.replace("Call 555-010-0199", "Call 555-010-0199 or 626-922-0091")
+    r = instagram.schedule_instagram_reel(_demo_req(_demo_payload(tmp_path, caption=caption)), None)
+    assert "approvalId" not in r
+    assert not next(c for c in r["ruleChecks"] if c["rule"] == "phone-own")["passed"]
+
+
+def test_a_photo_job_key_is_refused_for_a_reel(ig_env, demo_profile, tmp_path):
+    demo_profile()
+    payload = _demo_payload(tmp_path, postKey="job-20260425-0029", filePath=str(tmp_path / "missing.mp4"))
+    with pytest.raises(AdsMcpError, match="videoKey") as exc:
+        instagram.schedule_instagram_reel(_demo_req(payload), None)
+    assert exc.value.error_code == "REQUEST_INVALID" and ig_env["s3"].objects == {}
