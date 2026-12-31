@@ -35,6 +35,14 @@ def _container_status(config: dict[str, Any], container_id: str, *, tool: str) -
     return _graph_request(config, "GET", container_id, params={"fields": "status_code,status"}, tool=tool)
 
 
+def _refused(exc: Exception) -> bool:
+    """True only when Meta answered below HTTP 500 with a final error, so nothing was posted."""
+    if not isinstance(exc, AdsMcpError) or exc.retryable:
+        return False
+    status = exc.details.get("httpStatus")
+    return status is not None and status < 500
+
+
 def publish_instagram_photos(
     config: dict[str, Any], *, ig_user_id: str, image_urls: list[str], caption: str,
     sleep: Callable[[float], None] = time.sleep, poll_seconds: int = 5, timeout_seconds: int = 120,
@@ -107,10 +115,10 @@ def publish_facebook_photos(
         post = _graph_request(config, "POST", f"{page_id}/feed", access_token=access_token, tool=tool, data={
             "message": message, "attached_media": [{"media_fbid": photo_id} for photo_id in photo_ids],
         })
-    except AdsMcpError as exc:
-        if exc.retryable:  # network error or transient Meta error: the post may be live
-            raise OutcomeUnknown(
-                f"Facebook feed post failed ({exc.message}). Check the Page before rescheduling."
-            ) from exc
-        raise
+    except Exception as exc:
+        if _refused(exc):
+            raise
+        raise OutcomeUnknown(
+            f"Facebook feed post failed ({exc}). Check the Page before rescheduling."
+        ) from exc
     return {"postId": str(post.get("id")), "photoIds": photo_ids}

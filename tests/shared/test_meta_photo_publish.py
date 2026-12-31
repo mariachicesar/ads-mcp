@@ -115,9 +115,29 @@ def test_facebook_uploads_unpublished_then_one_feed_post(graph):
 @pytest.mark.parametrize("retryable", [True, False])
 def test_facebook_feed_error(graph, retryable):                      # Review Focus 2
     graph.replies[("POST", "999/feed")] = AdsMcpError(status_code=502, error_code="UPSTREAM_ERROR",
-                                                      message="x", retryable=retryable)
+                                                      message="x", retryable=retryable,
+                                                      details={} if retryable else {"httpStatus": 400})
     with pytest.raises(meta_photo_publish.OutcomeUnknown if retryable else AdsMcpError):
         meta_photo_publish.publish_facebook_photos(CFG, page_id="999", access_token="t", image_urls=URLS[:1], message="Hi")
+
+
+@pytest.mark.parametrize("error", [
+    AdsMcpError(status_code=502, error_code="UPSTREAM_ERROR", message="x", details={"httpStatus": 500}),
+    AdsMcpError(status_code=502, error_code="UPSTREAM_ERROR", message="x"),
+    RuntimeError("x"),
+], ids=["http-500", "no-http-status", "unexpected-exception"])
+def test_facebook_feed_error_that_may_have_posted_is_unknown(graph, error):
+    graph.replies[("POST", "999/feed")] = error
+    with pytest.raises(meta_photo_publish.OutcomeUnknown):
+        meta_photo_publish.publish_facebook_photos(CFG, page_id="999", access_token="t", image_urls=URLS[:1], message="Hi")
+
+
+def test_facebook_feed_refusal_is_reraised_as_it_is(graph):
+    error = AdsMcpError(status_code=502, error_code="UPSTREAM_ERROR", message="x", details={"httpStatus": 400})
+    graph.replies[("POST", "999/feed")] = error
+    with pytest.raises(AdsMcpError) as exc:
+        meta_photo_publish.publish_facebook_photos(CFG, page_id="999", access_token="t", image_urls=URLS[:1], message="Hi")
+    assert exc.value is error
 
 
 def test_facebook_photo_upload_error_posts_nothing(graph):
