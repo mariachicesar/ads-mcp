@@ -11,30 +11,18 @@ entries then fails on the missing key instead of posting with another business's
 
 from __future__ import annotations
 
-import os
-import re
 from typing import Any
 
 from shared import media_queue, photo_prepare, scheduling, social_ledger
 from shared.caption_rules import check_blocked_cities, check_hook, check_job_city, check_site_url
+from shared.job_post import JOB_KEY_RE, duplicate_checks, photo_path as checked_photo_path
 from shared.models import ToolRequest
-from shared.photo_jobs import IMAGE_EXTENSIONS, entry_is_for_job, job_records
 from shared.responses import build_change, build_rule_check
 from shared.social_profile import load_profile, platform_problem
 from tools.social_post import MAX_POST_CHARS, PLATFORM, RUNNER_INTERVAL_MINUTES, SERVICE_NAME, _now, _phone_check
 
-JOB_KEY_RE = re.compile(r"job-\d{8}-\d{4}")
 MIN_PHOTO_SIDE = 250
 MAX_PHOTO_BYTES = 5_000_000
-
-
-def _photo_path(value: Any, name: str, tool: str) -> str:
-    path = str(value)
-    if not os.path.isfile(path):
-        raise scheduling.invalid(f"{name} {path} does not exist or is not a file.", tool)
-    if os.path.splitext(path)[1].lower() not in IMAGE_EXTENSIONS:
-        raise scheduling.invalid(f"{name} {path} must be one of {list(IMAGE_EXTENSIONS)}.", tool)
-    return path
 
 
 def _job_files(payload: dict[str, Any], cover: str, tool: str) -> list[str]:
@@ -42,7 +30,7 @@ def _job_files(payload: dict[str, Any], cover: str, tool: str) -> list[str]:
     listed = payload.get("jobFiles") or [cover]
     if not isinstance(listed, list):
         raise scheduling.invalid("jobFiles must be a list of photo paths.", tool)
-    files = [_photo_path(f, "jobFiles entry", tool) for f in listed]
+    files = [checked_photo_path(f, "jobFiles entry", tool) for f in listed]
     return files if cover in files else [cover, *files]
 
 
@@ -73,29 +61,6 @@ def _length_check(published: str) -> dict[str, Any]:
     )
 
 
-def _duplicate_checks(business_key: str, job_key: str, shas: set[str]) -> list[dict[str, Any]]:
-    """The "job-not-queued" and "job-key" rules: this job and its photos are not already posted or logged elsewhere."""
-    records = job_records(social_ledger.load(business_key)["songs"], job_key, shas)
-    found = []
-    for key, record in records.items():
-        logged = record.get("platforms", {}).get(PLATFORM, {})
-        if logged.get("state") == "queued":
-            found.append(f"{key} is logged as queued for {logged.get('scheduledAt')} (entry {logged.get('ref')})")
-    for entry in media_queue.list_entries(states=("pending", "processing"), business_key=business_key,
-                                          platform=PLATFORM):
-        if entry_is_for_job(entry, job_key, shas):
-            found.append(f"queue entry {entry.get('id')} is {entry['_state']} for {entry.get('scheduledAt')}")
-    others = [key for key in records if key != job_key]
-    return [
-        build_rule_check(rule="job-not-queued", passed=not found, severity="blocking" if found else "info",
-                         message=("This job is already scheduled or posted: " + "; ".join(found) + "." if found else
-                                  "The job has no queued or posted GBP post.")),
-        build_rule_check(rule="job-key", passed=not others, severity="blocking" if others else "info",
-                         message=(f"photo already logged under {', '.join(others)}." if others else
-                                  "No photo of the job is logged under another job.")),
-    ]
-
-
 def schedule_photo_post(request: ToolRequest, request_id: str | None) -> dict:
     tool = "gbp_schedule_photo_post"
     payload = request.payload
@@ -111,7 +76,7 @@ def schedule_photo_post(request: ToolRequest, request_id: str | None) -> dict:
     summary = str(scheduling.required(payload, "summary", tool)).strip()
     link = str(scheduling.required(payload, "link", tool)).strip()
     when = scheduling.parse_schedule_time(scheduling.required(payload, "scheduledTime", tool), tool)
-    cover = _photo_path(scheduling.required(payload, "filePath", tool), "filePath", tool)
+    cover = checked_photo_path(scheduling.required(payload, "filePath", tool), "filePath", tool)
     job_files = _job_files(payload, cover, tool)
 
     sha = scheduling.sha256_file(cover)
@@ -131,7 +96,7 @@ def schedule_photo_post(request: ToolRequest, request_id: str | None) -> dict:
         check_site_url(profile, link),
         check_job_city(profile, payload.get("jobCity")),
         check_blocked_cities(profile, published),
-        *_duplicate_checks(request.businessKey, job_key, {sha, *job_shas}),
+        *duplicate_checks(request.businessKey, job_key, {sha, *job_shas}, platform=PLATFORM, label="GBP"),
     ]
 
     entry = {
