@@ -45,7 +45,7 @@ Rules:
 - A platform not in `platforms` is refused.
 - `media` is `"videos"`, `"photo-jobs"` or both.
 - A client that posts photo jobs can post videos to Facebook and Instagram only. Set `videoPlatforms` so it lists no other platform.
-- Videos to Google Business Profile are supported for `el-cuis` only for now. For any other videos-only client, leave `gbp` out of `videoPlatforms`: the tool would queue the post, but the runner refuses it because it has no link line, marks it failed, and the next scan offers it again.
+- Videos to Google Business Profile are supported for `el-cuis` only for now. For any other videos-only client, leave `gbp` out of `platforms`. If it is listed, the tool queues the post, but the runner refuses it because it has no link line, marks it failed, and the next scan offers it again.
 
 After editing, run `python -m pytest tests/shared/test_live_social_profiles.py`.
 
