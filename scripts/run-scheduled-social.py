@@ -1,4 +1,4 @@
-"""Publish due scheduled social posts (Instagram Reels, TikTok inbox drafts) from the S3 queue.
+"""Publish due scheduled social posts (Reels, photo posts, TikTok inbox drafts) from the S3 queue.
 
 Run by the ads-mcp-social systemd timer every 30 minutes:
     /usr/bin/flock -n /tmp/ads-mcp-social.lock /opt/ads-mcp/.venv/bin/python scripts/run-scheduled-social.py
@@ -28,6 +28,12 @@ from shared import media_queue, secrets, social_ledger, tiktok_client  # noqa: E
 from shared.config import get_settings  # noqa: E402
 from shared.errors import AdsMcpError  # noqa: E402
 from shared.instagram_publish import publish_reel  # noqa: E402
+from shared.meta_ads_client import get_page_access_token  # noqa: E402
+from shared.meta_photo_publish import (  # noqa: E402
+    OutcomeUnknown,
+    publish_facebook_photos,
+    publish_instagram_photos,
+)
 from shared.runtime_config import load_meta_ads_config  # noqa: E402
 from shared.social_profile import load_profile  # noqa: E402
 
@@ -50,12 +56,59 @@ def _iso(dt: datetime) -> str:
 
 
 def publish_instagram_entry(entry: dict[str, Any]) -> dict[str, Any]:
-    config = load_meta_ads_config(business_key=entry["businessKey"], tool="run-scheduled-social")
+    if entry.get("mediaType") == "photo":
+        return publish_instagram_photo_entry(entry)
+    return _publish_instagram_reel_entry(entry)
+
+
+def _publish_instagram_reel_entry(entry: dict[str, Any]) -> dict[str, Any]:
+    config = load_meta_ads_config(business_key=entry["businessKey"], tool="run-scheduled-social", organic=True)
     video_url = media_queue.presigned_get(entry["videoKey"], expires=VIDEO_URL_TTL_SECONDS)
     return publish_reel(
         config, ig_user_id=entry["igUserId"], video_url=video_url, caption=entry["caption"],
         share_to_feed=bool((entry.get("options") or {}).get("shareToFeed", True)),
     )
+
+
+def _photo_urls(entry: dict[str, Any]) -> list[str]:
+    return [media_queue.presigned_get(key, expires=VIDEO_URL_TTL_SECONDS) for key in entry["imageKeys"]]
+
+
+def _photo_unknown(exc: OutcomeUnknown, entry: dict[str, Any], place: str) -> UnknownOutcome:
+    return UnknownOutcome(f"{str(exc).rstrip('.')}; check the {entry.get('businessName') or entry['businessKey']} "
+                          f"{place} before re-scheduling this post")
+
+
+def publish_instagram_photo_entry(entry: dict[str, Any]) -> dict[str, Any]:
+    """Publish one photo or a carousel (entry written by meta_ads_schedule_photo_post)."""
+    config = load_meta_ads_config(business_key=entry["businessKey"], tool="run-scheduled-social", organic=True)
+    try:
+        return publish_instagram_photos(config, ig_user_id=entry["igUserId"], image_urls=_photo_urls(entry),
+                                        caption=entry["postText"])
+    except OutcomeUnknown as exc:
+        raise _photo_unknown(exc, entry, "Instagram account") from exc
+
+
+def publish_facebook_entry(entry: dict[str, Any]) -> dict[str, Any]:
+    """Publish one Page post with 1 to 10 photos. Every check here runs before anything is posted."""
+    def refuse(message: str) -> AdsMcpError:
+        return AdsMcpError(status_code=400, error_code="REQUEST_INVALID", tool="facebook_publish", retryable=False,
+                           message=message)
+
+    if entry.get("mediaType") != "photo":
+        raise refuse("Facebook queue entries must be photo posts")
+    config = load_meta_ads_config(business_key=entry["businessKey"], tool="run-scheduled-social", organic=True)
+    page_id = str(entry["pageId"])
+    if page_id != str(config["page_id"]):
+        raise refuse(f"Page {page_id} is not the configured Page for {entry['businessKey']}")
+    access_token = get_page_access_token(config, page_id=page_id, tool="run-scheduled-social")
+    if not access_token:  # the Graph client would silently post with the user token instead
+        raise refuse(f"Meta returned no Page access token for {page_id}")
+    try:
+        return publish_facebook_photos(config, page_id=page_id, access_token=access_token,
+                                       image_urls=_photo_urls(entry), message=entry["postText"])
+    except OutcomeUnknown as exc:
+        raise _photo_unknown(exc, entry, "Facebook Page") from exc
 
 
 def publish_tiktok_entry(entry: dict[str, Any]) -> dict[str, Any]:
@@ -186,6 +239,15 @@ def _youtube_cancelled(entry: dict[str, Any]) -> bool:
         return False
 
 
+PUBLISHERS: dict[str, Publisher] = {
+    "instagram": publish_instagram_entry,
+    "tiktok": publish_tiktok_entry,
+    "youtube": verify_youtube_entry,
+    "gbp": publish_gbp_entry,
+    "facebook": publish_facebook_entry,
+}
+
+
 def _log_failed(entry: dict[str, Any]) -> None:
     """Mark this entry's platform failed in the posting log; never affects publishing.
 
@@ -225,7 +287,8 @@ def _handle_processing(entry: dict[str, Any], now: datetime, counts: dict[str, i
     claimed = entry.get("claimedAt")
     if claimed and now - _parse(claimed) > STALE_PROCESSING_AFTER:
         platform = {"instagram": "Instagram", "tiktok": "the TikTok inbox", "youtube": "YouTube Studio",
-                                                   "gbp": "the Google Business Profile"}.get(entry.get("platform"), "the platform")
+                    "gbp": "the Google Business Profile",
+                    "facebook": "the Facebook Page"}.get(entry.get("platform"), "the platform")
         _fail(entry["_key"], entry, f"stale processing; check {platform} before retrying", counts, definite=False)
 
 
@@ -305,10 +368,7 @@ def run_once(*, now: datetime, publishers: dict[str, Publisher]) -> dict[str, in
 def main() -> int:
     logging.basicConfig(level=logging.INFO, format="%(asctime)s  %(levelname)s  %(message)s",
                         datefmt="%Y-%m-%dT%H:%M:%S")
-    counts = run_once(now=datetime.now(timezone.utc), publishers={"instagram": publish_instagram_entry,
-                                                                  "tiktok": publish_tiktok_entry,
-                                                                  "youtube": verify_youtube_entry,
-                                                                  "gbp": publish_gbp_entry})
+    counts = run_once(now=datetime.now(timezone.utc), publishers=PUBLISHERS)
     log.info("run complete: %s", counts)
     return 1 if counts["failed"] else 0
 
