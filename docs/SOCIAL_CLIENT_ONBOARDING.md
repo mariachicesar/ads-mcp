@@ -2,7 +2,7 @@
 
 Use this to add a client to social posting. Posting is run by the `schedule-posts` skill (`.claude/skills/schedule-posts/SKILL.md`). Everything that differs between clients is in files and secrets, not in code.
 
-`schedule-posts` covers clients that post photo jobs. A client that posts videos only uses the `schedule-social` skill.
+`schedule-posts` covers clients that post photo jobs. The `schedule-social` skill serves one client only, `el-cuis`. No skill covers any other videos-only client yet.
 
 Every write below (a secret, a client file, a profile, a deploy, a post) needs a dry-run plan and the user's approval first (CLAUDE.md rules 7 and 8).
 

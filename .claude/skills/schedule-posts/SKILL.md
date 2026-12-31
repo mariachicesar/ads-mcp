@@ -7,7 +7,7 @@ description: Use when the user asks to schedule social posts for a client other 
 
 Argument: the business key (`<key>` below). If none is given, ask.
 
-This skill is for clients whose profile lists `photo-jobs` in `media`. A client that posts videos only uses the `schedule-social` skill. Organic posting only.
+This skill is for clients whose profile lists `photo-jobs` in `media`. The `schedule-social` skill serves one client only, `el-cuis`. If `<key>` is that client, use it. For any other profile without `photo-jobs` in `media`, stop and say that no skill covers videos-only clients yet. Organic posting only.
 
 One job is one visit's photos. It becomes one post per platform. One video is one post per video platform.
 
@@ -36,7 +36,7 @@ Note `platforms`, `media`, `videoPlatforms`, `language`, `serviceCities`, `block
 If a tool or parameter named here is missing, the local server is running old code. Ask the user to reconnect it (`/mcp`).
 
 ### 2. Failed posts, then scan
-First call `meta_ads_list_scheduled_social(business_key="<key>", states=["failed"])` (server `meta-ads`). It lists failed queue entries for every platform. Then call `social_get_posting_log(business_key="<key>")` (server `social`). For each failed entry, find its log record: by `jobKey` for a photo post, or by the record whose `files` holds the entry's `videoSha256` for a video.
+First call `meta_ads_list_scheduled_social(business_key="<key>", states=["failed"])` (server `meta-ads`). It lists failed queue entries only. Facebook Reels and Page videos never make a queue entry, so they are not in this list. The check after the scan covers them. Then call `social_get_posting_log(business_key="<key>")` (server `social`). For each failed entry, find its log record: by `jobKey` for a photo post, or by the record whose `files` holds the entry's `videoSha256` for a video.
 
 Check each entry against the record for its own platform:
 - If that record is `queued` and its `ref` is not this entry's `id`, there is a newer post. Do not report the entry again.
@@ -47,6 +47,8 @@ Then call `social_find_new_jobs(business_key="<key>", previews=true)` (server `s
 - Nothing in either: say there is nothing new and STOP. Do not pull any data.
 - List `skipped` files and why.
 - A `jobKey` or `videoKey` is only an id. Do not read the date or time of the work from it.
+
+Then check every video in `videos` for a failed Facebook post. Look in the posting log you just read, at `data.songs[<videoKey>].platforms.facebook`. This covers Facebook Reels and Page videos. If its `state` is `failed`, the video may be live even so: the response to the last upload call can be lost. Ask the user to check the Facebook Page, and hold the video until they answer. If it is on the Page, do not schedule it to Facebook again.
 
 ### 3. Look at the media
 Read the `preview` of every photo of every job, not the original. The preview is a small copy. Read the original (`file`) only when a detail matters: a possible face, licence plate, house number or document. If a photo has a `previewError`, tell the user and do not pick it as the cover.
@@ -151,7 +153,7 @@ First check the deploy checklist and one-post-first rules in Hard rules. Approva
 ### 11. Handle results
 - A platform error: report it. The log marks that platform `failed`, and the next run offers it again.
 - Unknown outcome (runner `lastError` says "stale processing", asks to check before re-scheduling, or is an unexpected exception): the post may already be live. It stays logged as queued, so scans do not offer it again and `job-not-queued` blocks it. There is no tool yet to release it. Tell the user this and ask them to check by hand: the Business Profile, the Facebook Page or the Instagram account. If the post is not there, report it as stuck. Do not work around it (no new key, no copied or edited files, no edits to the log).
-- Known gap for a Facebook video or Reel: if the response to the last upload call is lost, the post is marked `failed` and offered again, although it may be live. Ask the user to check the Page before you reschedule it.
+- Known gap for a Facebook video or Reel: if the response to the last upload call is lost, the post is marked `failed` and offered again, although it may be live. Ask the user to check the Page before you reschedule it. Step 2 does this check on later runs.
 - A result with `ledgerWarning`: the post is queued but the log was not written. Do not approve it twice.
 
 ### 12. Finish
