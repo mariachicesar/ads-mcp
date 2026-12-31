@@ -72,13 +72,13 @@ def _instagram_photos(photo_prepare: Any, files: list[str]) -> list[dict[str, An
     out_dir = photo_prepare.default_cache_dir()
 
     def shaped(path: str, ratio: float) -> dict[str, Any]:
-        # Padding can widen a photo past the limit, so shrink the photo until the padded one fits.
+        # Padding a photo narrower than the cover widens it, so cap its height at what fits the width limit.
+        plain = photo_prepare.prepare_photo(path, out_dir, max_edge=IG_MAX_EDGE)
+        max_height = int(IG_MAX_EDGE / ratio)
         edge = IG_MAX_EDGE
-        while True:
-            photo = photo_prepare.prepare_photo(path, out_dir, max_edge=edge, fit_ratio=(ratio, ratio))
-            if photo["width"] <= IG_MAX_EDGE:
-                return photo
-            edge = min(edge - 1, edge * IG_MAX_EDGE // photo["width"])
+        if plain["width"] / plain["height"] < ratio and plain["height"] > max_height:
+            edge = max(plain["width"], plain["height"]) * max_height // plain["height"]
+        return photo_prepare.prepare_photo(path, out_dir, max_edge=edge, fit_ratio=(ratio, ratio))
 
     cover = photo_prepare.prepare_photo(files[0], out_dir, max_edge=IG_MAX_EDGE, fit_ratio=IG_RATIO)
     low, high = IG_RATIO
@@ -198,7 +198,7 @@ def schedule_photo_post(request: ToolRequest, request_id: str | None) -> dict:
         check_hook(profile, caption),
         _length_check(platform, published),
         check_no_links(caption),
-        check_own_phone(profile, caption),
+        check_own_phone(profile, published),
         check_blocked_cities(profile, published),
         check_job_city(profile, payload.get("jobCity")),
     ]

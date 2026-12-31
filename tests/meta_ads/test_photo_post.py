@@ -204,6 +204,42 @@ def test_every_instagram_photo_stays_inside_the_limits(env, cover, other):
     assert all(0.8 <= ratio <= 1.91 for ratio in ratios) and abs(ratios[0] - ratios[1]) < 0.015
 
 
+@pytest.mark.parametrize("cover,other", [
+    ((1910, 1000), (755, 755)), ((1600, 1200), (810, 1082)), ((1910, 1000), (800, 780)), ((900, 1200), (1001, 700))])
+def test_shaping_an_instagram_photo_takes_few_prepare_calls(env, monkeypatch, cover, other):
+    from shared import photo_prepare
+
+    p = _payload(env["tmp"], "instagram")
+    p["files"] = p["files"][:2]
+    for path, size, colour in zip(p["files"], (cover, other), ("red", "blue")):
+        Image.new("RGB", size, colour).save(path)
+    calls, real = [], photo_prepare.prepare_photo
+
+    def counted(src, *args, **kwargs):
+        calls.append(src)
+        assert calls.count(p["files"][1]) <= 4, "too many prepare_photo calls for one photo"
+        return real(src, *args, **kwargs)
+
+    monkeypatch.setattr(photo_prepare, "prepare_photo", counted)
+    r = env["mod"].schedule_photo_post(_req(p), None)
+    assert _failed(r) == set() and p["files"][1] in calls
+    for photo in r["data"]["photos"]:
+        assert 320 <= photo["width"] <= 1440 and 0.8 <= photo["width"] / photo["height"] <= 1.91
+
+
+def test_wrong_phone_number_in_the_link_is_blocked(env):
+    link = "https://www.demoplumbing.example/valves?utm_content=626-922-0091"
+    r = env["mod"].schedule_photo_post(_req(_payload(env["tmp"], "facebook", link=link)), None)
+    assert _failed(r) == {"phone-own"} and not r.get("approvalId")
+    assert media_queue.list_entries(states=media_queue.STATES) == []
+
+
+def test_normal_tracking_link_passes_the_phone_rule(env):
+    r = env["mod"].schedule_photo_post(_req(_payload(env["tmp"], "facebook", link=LINK)), None)
+    assert LINK.endswith("?utm_source=facebook&utm_medium=social&utm_campaign=job-posts")
+    assert _failed(r) == set() and r["approvalId"]
+
+
 def test_narrow_or_heavy_photo_is_blocked(env, monkeypatch):
     p = _payload(env["tmp"], "instagram")
     Image.new("RGB", (300, 300), "red").save(p["files"][0])
