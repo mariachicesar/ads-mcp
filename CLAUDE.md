@@ -65,6 +65,8 @@ All agents share common AWS infrastructure, AWS Secrets Manager, and a single or
 6. RnR keywords were set April 2026 and require approval before changes.
 7. All write operations require user confirmation before execution.
 8. Always show a dry-run plan before any write operation.
+9. Social posting is one workflow for every client. What a client posts, and where, comes from its profile in `social/profiles/<key>.json`. A platform a client does not list is skipped. Do not add code or skills that are tied to one client.
+10. To connect a client's Facebook Page or Instagram, follow `docs/META_CLIENT_ONBOARDING_RUNBOOK.md` (Organic Posting Access). Verify read access before storing config or queuing a post.
 
 ---
 
@@ -111,6 +113,8 @@ Infrastructure requirements:
 | `docs/BACKEND_RC_PHASE1_SPEC.md` | Phase 1 single-action request/approval DB spec |
 | `docs/WORKFLOW_RUNS.md` | Phase 3 multi-step workflow run architecture |
 | `docs/CREDENTIALS_AND_TROUBLESHOOTING.md` | Where credentials live (Secrets Manager only), config resolution order, known failure modes, pre-flight checklist for social posting |
+| `docs/META_CLIENT_ONBOARDING_RUNBOOK.md` | Connecting a client to Meta. One agency System User token serves every client; a client's Facebook Page and Instagram are connected by assigning them to that System User, not by a new login or app |
+| `docs/SOCIAL_CLIENT_ONBOARDING.md` | Adding a client to social posting: client file, secrets, profile keys, brand file, deploy checklist |
 
 ---
 

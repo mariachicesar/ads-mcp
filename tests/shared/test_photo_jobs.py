@@ -167,3 +167,98 @@ def test_unsupported_image_types_are_reported(tmp_path, ext):
     r = photo_jobs.find_new_jobs(PROFILE, EMPTY, folder=str(tmp_path))
     assert r["jobs"] == []
     assert r["skipped"] == [{"file": str(photo), "reason": "image type not supported; export as JPG or PNG"}]
+
+
+# --- videos, and platforms switched on later ---------------------------------------------------
+
+BOTH = {**PROFILE, "platforms": ["gbp", "facebook", "instagram"], "media": ["photo-jobs", "videos"],
+        "videoPlatforms": ["facebook", "instagram"]}
+
+
+def _video(folder, name, data=b"v"):
+    path = folder / name
+    path.write_bytes(data)
+    return path
+
+
+def test_videos_are_items_for_a_client_that_posts_videos(tmp_path):
+    _photo(tmp_path, "PXL_20260425_002948011.jpg")
+    _video(tmp_path, "PXL_20260425_004000000.mp4", b"v1"); _video(tmp_path, "PXL_20260601_120000000.mov", b"v2")
+    r = photo_jobs.find_new_jobs(BOTH, EMPTY, folder=str(tmp_path))
+    assert [(v["videoKey"], v["missingPlatforms"], v["nearJobKey"], v["instagramTooLarge"]) for v in r["videos"]] == [
+        ("video-20260425-0040", ["facebook", "instagram"], "job-20260425-0029", False),
+        ("video-20260601-1200", ["facebook", "instagram"], None, False)]
+    assert r["skipped"] == [] and r["jobs"][0]["missingPlatforms"] == ["gbp", "facebook", "instagram"]
+    assert photo_jobs.find_new_jobs(PROFILE, EMPTY, folder=str(tmp_path))["videos"] == []     # photo-only profile
+
+
+def test_video_item_fields_and_identical_copies_count_once(tmp_path, monkeypatch):
+    first = _video(tmp_path, "PXL_20260425_004000000.mp4", b"four")
+    _video(tmp_path, "PXL_20260425_004000000 (1).mp4", b"four")
+    (tmp_path / "sub").mkdir(); _video(tmp_path / "sub", "PXL_20260425_005000000.mp4", b"nested")
+    monkeypatch.setattr(photo_jobs, "INSTAGRAM_MAX_BYTES", 3)
+    [video] = photo_jobs.find_new_jobs(BOTH, EMPTY, folder=str(tmp_path))["videos"]
+    assert video == {
+        "videoKey": "video-20260425-0040", "file": str(tmp_path / "PXL_20260425_004000000 (1).mp4"),
+        "sha256": _sha(first), "capturedAt": "2026-04-25T00:40:00+00:00", "captureSource": "name", "bytes": 4,
+        "missingPlatforms": ["facebook", "instagram"], "instagramTooLarge": True, "nearJobKey": None}
+
+
+@pytest.mark.parametrize("video, near", [
+    ("PXL_20260425_015000000.mp4", "job-20260425-0300"),   # 110 min after the first job, 70 before the second
+    ("PXL_20260425_010000000.mp4", "job-20260425-0000"),
+    ("PXL_20260425_050000000.mp4", "job-20260425-0300"),   # exactly jobGapMinutes away
+    ("PXL_20260425_050100000.mp4", None),
+])
+def test_near_job_is_the_closest_within_the_gap(tmp_path, video, near):
+    _photo(tmp_path, "PXL_20260425_000000000.jpg"); _photo(tmp_path, "PXL_20260425_030000000.jpg")
+    _video(tmp_path, video)
+    assert photo_jobs.find_new_jobs(BOTH, EMPTY, folder=str(tmp_path))["videos"][0]["nearJobKey"] == near
+
+
+def test_queued_video_platforms_are_not_offered_again(tmp_path):
+    sha = _sha(_video(tmp_path, "PXL_20260425_004000000.mp4"))
+    ledger = {"songs": {"video-20260425-0041": {"files": [sha], "platforms": {
+        "facebook": {"state": "queued", "scheduledAt": "2027-01-02T18:00:00Z", "sha256": sha, "ref": "v1",
+                     "updatedAt": "2026-12-28T00:00:00Z"}}}}}
+    [video] = photo_jobs.find_new_jobs(BOTH, ledger, folder=str(tmp_path))["videos"]
+    assert (video["videoKey"], video["missingPlatforms"]) == ("video-20260425-0041", ["instagram"])   # logged key wins
+    entries = [{"platform": "instagram", "videoSha256": sha}]
+    assert photo_jobs.find_new_jobs(BOTH, ledger, folder=str(tmp_path), queue_entries=entries)["videos"] == []
+
+
+def test_two_videos_in_one_minute_get_their_own_keys(tmp_path):
+    _video(tmp_path, "PXL_20260425_004000000.mp4", b"v1"); _video(tmp_path, "PXL_20260425_004030000.mp4", b"v2")
+    keys = [v["videoKey"] for v in photo_jobs.find_new_jobs(BOTH, EMPTY, folder=str(tmp_path))["videos"]]
+    assert keys == ["video-20260425-0040", "video-20260425-0041"]
+
+
+def test_new_video_never_takes_the_key_of_a_logged_one(tmp_path):
+    _video(tmp_path, "PXL_20260425_004000000.mp4")
+    ledger = {"songs": {"video-20260425-0040": {"files": ["another"], "platforms": {}}}}
+    [video] = photo_jobs.find_new_jobs(BOTH, ledger, folder=str(tmp_path))["videos"]
+    assert video["videoKey"] == "video-20260425-0041"
+
+
+def test_platform_start_snapshot_hides_earlier_jobs_and_videos(tmp_path):
+    _photo(tmp_path, "PXL_20260425_002948011.jpg"); _video(tmp_path, "PXL_20260425_004000000.mp4")
+    profile = {**BOTH, "platformStarts": {"facebook": {"at": "2026-12-28T00:00:00Z",
+                                                       "excludeSongs": ["job-20260425-0029", "video-20260425-0040"]}}}
+    r = photo_jobs.find_new_jobs(profile, EMPTY, folder=str(tmp_path))
+    assert r["jobs"][0]["missingPlatforms"] == ["gbp", "instagram"] and r["videos"][0]["missingPlatforms"] == ["instagram"]
+
+
+def test_dropped_or_baseline_video_is_hidden(tmp_path):
+    sha = _sha(_video(tmp_path, "PXL_20260425_004000000.mp4")); _video(tmp_path, "PXL_20240101_000000000.mp4", b"old")
+    photo_jobs.save_manifest(str(tmp_path), {"jobs": {}, "dropped": [sha]})
+    r = photo_jobs.find_new_jobs({**BOTH, "baselineCutoff": "2025-01-01T00:00:00Z"}, EMPTY, folder=str(tmp_path))
+    assert r["videos"] == [] and r["baselineCount"] == 1
+
+
+def test_video_is_offered_only_where_the_tools_accept_it(tmp_path):
+    _video(tmp_path, "PXL_20260425_004000000.mp4")
+    profile = {k: v for k, v in BOTH.items() if k != "videoPlatforms"}
+    [video] = photo_jobs.find_new_jobs(profile, EMPTY, folder=str(tmp_path))["videos"]
+    assert video["missingPlatforms"] == ["facebook", "instagram"]
+    gbp_only = {**profile, "platforms": ["gbp"]}
+    assert photo_jobs.find_new_jobs(gbp_only, EMPTY, folder=str(tmp_path))["videos"] == []

@@ -129,6 +129,33 @@ def check_blocked_cities(profile: dict, text: str | None) -> dict:
                   "Text names a blocked city: " + ", ".join(found) + ".")
 
 
+def check_own_phone(profile: dict, text: str | None) -> dict:
+    """The "phone-own" rule: any phone number in the text is the profile's own (last 10 digits)."""
+    want = re.sub(r"\D", "", profile.get("phone") or "")[-10:]
+    other = [run for run in _PHONE_LIKE_RE.findall(text or "") if re.sub(r"\D", "", run)[-10:] != want]
+    return _check("phone-own", not other, "Text has no phone number but the business one.",
+                  "Text has a phone number that is not the business phone number: " + ", ".join(other) + ".")
+
+
+def check_no_links(text: str | None) -> dict:
+    """The "caption-no-link" rule: the text holds no web link."""
+    found = re.search(r"https?://|www\.", text or "", re.IGNORECASE)
+    return _check("caption-no-link", not found, "Caption has no link.", "Caption must not contain a link.")
+
+
+def check_always_hashtags(profile: dict, text: str | None) -> dict:
+    """The "profile-hashtags" rule: every alwaysHashtags tag is there and the last line is only hashtags."""
+    tags = profile.get("alwaysHashtags", [])
+    present = {t.casefold() for t in _HASHTAG_RE.findall(text or "")}
+    missing = [t for t in tags if t.casefold() not in present]
+    last = next((ln for ln in reversed((text or "").splitlines()) if ln.strip()), "")
+    tags_last = bool(last) and all(_HASHTAG_RE.fullmatch(word) for word in last.split())
+    fail = ("Caption is missing hashtags: " + ", ".join(missing) + "." if missing else
+            "The last line of the caption must hold only hashtags.")
+    return _check("profile-hashtags", not missing and tags_last,
+                  "Caption ends with hashtags, including the required ones.", fail)
+
+
 def check_caption(profile: dict, caption: str | None) -> list[dict]:
     text = caption or ""
 

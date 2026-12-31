@@ -61,7 +61,7 @@ def test_find_new_jobs_reads_folder(env):
     r = env["mod"].find_new_jobs(_req({"folder": str(env["folder"])}), None)
     assert r["mode"] == "read"
     assert [j["jobKey"] for j in r["data"]["jobs"]] == ["job-20260425-0029", "job-20260428-2305"]
-    assert r["summary"] == "2 job(s) with 3 photo(s) to post."
+    assert r["summary"] == "2 job(s) with 3 photo(s) and 0 video(s) to post."
 
 
 def test_find_new_jobs_counts_live_queue_entries(env):
@@ -297,3 +297,32 @@ def test_mcp_tool_passes_previews_through(env):
     tool = getattr(server.social_find_new_jobs, "fn", server.social_find_new_jobs)
     assert "preview" not in tool("rnr-electrician")["data"]["jobs"][0]["photos"][0]
     assert "preview" in tool("rnr-electrician", previews=True)["data"]["jobs"][0]["photos"][0]
+
+
+# --- a client with photo jobs and videos -------------------------------------------------------
+
+def test_find_new_jobs_accepts_a_client_with_both_media(env, demo_profile):
+    demo_profile(readyFolder=str(env["folder"]))
+    assert len(env["mod"].find_new_jobs(_req(key="demo-client"), None)["data"]["jobs"]) == 2
+
+
+def test_a_video_can_be_dropped_and_the_summary_counts_videos(env, demo_profile):
+    demo_profile(readyFolder=str(env["folder"]))
+    clip = env["folder"] / "PXL_20260425_004000000.mp4"; clip.write_bytes(b"v")
+    r = env["mod"].find_new_jobs(_req(key="demo-client"), None)
+    assert "1 video(s)" in r["summary"] and len(r["data"]["videos"]) == 1
+    env["mod"].save_job_groups(_req({"jobs": [], "dropped": [str(clip)]}, key="demo-client"), None)
+    assert env["mod"].find_new_jobs(_req(key="demo-client"), None)["data"]["videos"] == []
+
+
+def test_a_video_cannot_be_part_of_a_job(env):
+    clip = env["folder"] / "PXL_20260425_004000000.mov"; clip.write_bytes(b"v")
+    with pytest.raises(AdsMcpError, match="image file"):
+        _save(env, [("X", [clip], None)])
+    assert not (env["folder"] / "_jobs.json").exists()
+
+
+def test_dropped_still_refuses_other_files(env):
+    notes = env["folder"] / "notes.txt"; notes.write_bytes(b"x")
+    with pytest.raises(AdsMcpError, match="image or video file"):
+        _save(env, [], dropped=[notes])

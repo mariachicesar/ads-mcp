@@ -245,3 +245,18 @@ def test_queue_entries_of_other_jobs_platforms_and_businesses_do_not_block(env):
     for change in ({"jobKey": "job-20260101-0000"}, {"platform": "facebook"}, {"businessKey": "el-cuis"}):
         media_queue.enqueue({**base, **change})
     assert _failed(env["mod"].schedule_photo_post(_req(p), None)) == set()
+
+
+# --- social profile ----------------------------------------------------------------------------
+
+def test_photo_post_refused_when_gbp_is_not_listed(env, demo_profile):
+    demo_profile(platforms=["facebook", "instagram"])
+    with pytest.raises(AdsMcpError, match="platforms") as exc:
+        env["mod"].schedule_photo_post(ToolRequest(businessKey="demo-client", payload=_payload(env["tmp"])), None)
+    assert exc.value.error_code == "REQUEST_INVALID" and env["s3"].objects == {}
+
+
+def test_photo_post_refused_for_a_video_client(env):
+    with pytest.raises(AdsMcpError, match="does not post photo jobs"):
+        env["mod"].schedule_photo_post(ToolRequest(businessKey="el-cuis", payload=_payload(env["tmp"])), None)
+    assert env["s3"].objects == {}

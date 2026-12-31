@@ -10,7 +10,7 @@ invalidates the approval. Facebook holds scheduled posts itself
 from __future__ import annotations
 
 from datetime import datetime, timezone
-from typing import Any
+from typing import Any, Callable
 
 from shared.caption_rules import check_caption
 from shared.errors import AdsMcpError
@@ -22,13 +22,14 @@ from shared.meta_ads_client import (
     post_video,
     upload_reel_bytes,
 )
+from shared.meta_photo_publish import _refused
 from shared.models import ToolRequest
 from shared.responses import build_change, build_rule_check, build_success_response
 from shared.runtime_config import load_meta_ads_config
-from shared.social_profile import load_profile
+from shared.social_profile import load_profile, platform_problem
 from tools.write import SERVICE_NAME, _invalid, _required, _write_flow
 
-from shared import scheduling, social_ledger
+from shared import job_post, scheduling, social_ledger
 from shared.scheduling import (  # noqa: F401  (re-exported for callers and tests)
     MAX_LEAD, MAX_VIDEO_BYTES, MIN_LEAD, SCHEDULE_TZ, VIDEO_EXTENSIONS,
 )
@@ -91,25 +92,70 @@ def upload_ad_video(request: ToolRequest, request_id: str | None) -> dict:
     )
 
 
-def _mark_facebook(request: ToolRequest, profile: Any, source: dict[str, Any], sha: str | None,
-                   when: datetime, call: Any) -> dict[str, Any]:
-    """Run a Facebook schedule call and log it (only for profiled businesses)."""
+def _outcome_unknown(exc: Exception, log_warning: str | None, tool: str) -> AdsMcpError:
+    details = exc.details if isinstance(exc, AdsMcpError) else {"reason": f"{type(exc).__name__}: {exc}"}
+    message = (f"The outcome is unknown: the upload to Facebook failed without a clear refusal ({exc}). The video may "
+               "be scheduled. Check Meta Business Suite (Content, Scheduled) before doing anything else.")
+    if log_warning:
+        message += f" The posting log was not updated either, so a scan may offer this video again ({log_warning})"
+    else:
+        message += " It stays logged as queued, so it is not offered again."
+    return AdsMcpError(status_code=502, error_code="UPSTREAM_ERROR", tool=tool, retryable=False, message=message,
+                       details={**details, "note": "The video may or may not be scheduled at Meta."})
+
+
+def _mark_facebook(request: ToolRequest, profile: Any, source: dict[str, Any], sha: str | None, when: datetime, *,
+                   get_token: Callable[[], str], send: Callable[[str], dict[str, Any]], key: str | None,
+                   tool: str) -> dict[str, Any]:
+    """Get the Page token, run a Facebook schedule call and log it (only for profiled businesses).
+
+    With a key, a send that fails without a definite refusal is logged as queued, not failed: the
+    video may be scheduled at Meta, and a failed one would be offered again.
+    """
     file_path = source.get("filePath")
-    return social_ledger.run_and_mark(
+    unknown: list[Exception] = []
+
+    def call() -> dict[str, Any]:
+        page_token = get_token()  # nothing is uploaded yet, so a failure here is definite
+        try:
+            return send(page_token)
+        except Exception as exc:
+            if not key or (_refused(exc) and exc.details["httpStatus"] >= 400):
+                raise
+            unknown.append(exc)
+            return {}
+
+    result = social_ledger.run_and_mark(
         request.businessKey, enabled=profile is not None and bool(file_path), file_path=file_path or "",
         sha256=sha or "", platform="facebook",
         scheduled_at=when.astimezone(timezone.utc).strftime("%Y-%m-%dT%H:%M:%SZ"),
-        call=call, ref_of=lambda r: r.get("videoId"))
+        call=call, ref_of=lambda r: r.get("videoId"), key=key)
+    if unknown:
+        raise _outcome_unknown(unknown[0], result.get("ledgerWarning"), tool) from unknown[0]
+    return result
+
+
+def _post_key(profile: Any, payload: dict[str, Any], tool: str) -> str | None:
+    """job_post.post_key; a keyed video must be a local file, or the posting log could not record it."""
+    key = job_post.post_key(profile, payload, tool)
+    if key and payload.get("fileUrl"):
+        raise _invalid("This business needs a local filePath, not fileUrl: the posting log records the file.", tool)
+    return key
 
 
 def schedule_page_video(request: ToolRequest, request_id: str | None) -> dict:
     tool = "schedule_page_video"
     payload = request.payload
+    profile = load_profile(request.businessKey)
+    problem = platform_problem(profile, "facebook", "videos")
+    if problem:
+        raise _invalid(problem, tool)
+    key = _post_key(profile, payload, tool)
     description = _required(payload, "description", tool)
     when = _parse_schedule_time(_required(payload, "scheduledTime", tool), tool)
     source, sha = _video_source(payload, tool)
 
-    config = load_meta_ads_config(business_key=request.businessKey, tool=tool)
+    config = load_meta_ads_config(business_key=request.businessKey, tool=tool, organic=True)
     page_id = str(payload.get("pageId") or config.get("page_id"))
     path = f"{page_id}/videos"
     fields = {
@@ -119,20 +165,23 @@ def schedule_page_video(request: ToolRequest, request_id: str | None) -> dict:
     fields = {k: v for k, v in fields.items() if v is not None}
     file = _file_preview(source, sha)
     rule_checks = [_page_check(config, page_id), _schedule_window_check(when)]
-    profile = load_profile(request.businessKey)
     if profile is not None:
         rule_checks.extend(check_caption(profile, description))
+    title = fields.get("title")
+    published = f"{title}\n{description}" if key and title else description  # the title is published too
+    rule_checks.extend(job_post.video_checks(profile, request.businessKey, key, sha, published,
+                                             platform="facebook", label="Facebook"))
     changes = [build_change(field="page_video", label="Scheduled Page video", before=None,
                             after={**fields, "file": file}, resource_type="page_video")]
 
     def execute() -> dict[str, Any]:
-        def post() -> dict[str, Any]:
-            page_token = get_page_access_token(config, page_id=page_id, tool=tool)
+        def post(page_token: str) -> dict[str, Any]:
             result = post_video(config, path=path, fields=fields, file_path=source.get("filePath"),
                                 file_url=source.get("fileUrl"), access_token=page_token, tool=tool)
             return {"videoId": result.get("id")}
 
-        return _mark_facebook(request, profile, source, sha, when, post)
+        return _mark_facebook(request, profile, source, sha, when, send=post, key=key, tool=tool,
+                              get_token=lambda: get_page_access_token(config, page_id=page_id, tool=tool))
 
     return _write_flow(
         request, request_id, tool=tool, rule_checks=rule_checks, changes=changes,
@@ -147,28 +196,34 @@ def schedule_page_video(request: ToolRequest, request_id: str | None) -> dict:
 def schedule_page_reel(request: ToolRequest, request_id: str | None) -> dict:
     tool = "schedule_page_reel"
     payload = request.payload
+    profile = load_profile(request.businessKey)
+    problem = platform_problem(profile, "facebook", "videos")
+    if problem:
+        raise _invalid(problem, tool)
+    key = _post_key(profile, payload, tool)
     description = _required(payload, "description", tool)
     when = _parse_schedule_time(_required(payload, "scheduledTime", tool), tool)
     source, sha = _video_source(payload, tool)
 
-    config = load_meta_ads_config(business_key=request.businessKey, tool=tool)
+    config = load_meta_ads_config(business_key=request.businessKey, tool=tool, organic=True)
     page_id = str(payload.get("pageId") or config.get("page_id"))
     path = f"{page_id}/video_reels"
     finish = {"upload_phase": "finish", "video_state": "SCHEDULED",
               "scheduled_publish_time": int(when.timestamp()), "description": description}
     file = _file_preview(source, sha)
     rule_checks = [_page_check(config, page_id), _schedule_window_check(when)]
-    profile = load_profile(request.businessKey)
     if profile is not None:
         rule_checks.extend(check_caption(profile, description))
+    rule_checks.extend(job_post.video_checks(profile, request.businessKey, key, sha, description,
+                                             platform="facebook", label="Facebook"))
     changes = [build_change(field="page_reel", label="Scheduled Page Reel", before=None,
                             after={**finish, "file": file}, resource_type="page_reel")]
 
     def execute() -> dict[str, Any]:
-        return _mark_facebook(request, profile, source, sha, when, schedule)
+        return _mark_facebook(request, profile, source, sha, when, send=schedule, key=key, tool=tool,
+                              get_token=lambda: get_page_access_token(config, page_id=page_id, tool=tool))
 
-    def schedule() -> dict[str, Any]:
-        page_token = get_page_access_token(config, page_id=page_id, tool=tool)
+    def schedule(page_token: str) -> dict[str, Any]:
         start = _graph_request(config, "POST", path, data={"upload_phase": "start"}, access_token=page_token, tool=tool)
         video_id = str(start.get("video_id"))
         upload_reel_bytes(config, video_id=video_id, access_token=page_token,
@@ -207,7 +262,7 @@ def _graph_time(value: Any) -> datetime:
 
 def list_scheduled_page_videos(request: ToolRequest, request_id: str | None) -> dict:
     tool = "list_scheduled_page_videos"
-    config = load_meta_ads_config(business_key=request.businessKey, tool=tool)
+    config = load_meta_ads_config(business_key=request.businessKey, tool=tool, organic=True)
     page_id = str(request.payload.get("pageId") or config.get("page_id"))
     if page_id != str(config.get("page_id")):
         raise _invalid(f"Page {page_id} is not the configured Page {config.get('page_id')}.", tool)

@@ -6,7 +6,7 @@ import pytest
 
 from shared import manifest as manifest_mod
 from shared.errors import AdsMcpError
-from shared.runtime_config import load_platform_runtime_config
+from shared.runtime_config import load_meta_ads_config, load_platform_runtime_config
 
 
 def _manifest(clients_dir, key, platforms):
@@ -70,3 +70,11 @@ def test_platform_enabled_complete_merges_manifest_metadata(clients_dir, fake_se
     assert cfg["customer_account_id"] == "111"  # manifest wins
     assert cfg["manager_account_id"] == "999"
     assert cfg["refresh_token"] == "r"
+
+
+def test_meta_organic_config_needs_no_ad_account(monkeypatch):
+    monkeypatch.setenv("ADS_MCP_META_ADS_CONFIGS_JSON",
+                       json.dumps({"demo-client": {"access_token": "t", "page_id": "1"}}))
+    assert load_meta_ads_config(business_key="demo-client", organic=True)["page_id"] == "1"
+    with pytest.raises(AdsMcpError):                                  # the default call is as strict as before
+        load_meta_ads_config(business_key="demo-client")

@@ -1,9 +1,9 @@
-"""Group the photos in a business's Ready folder into jobs that still need posting.
+"""Find the photo jobs and videos in a business's Ready folder that still need posting.
 
 A job is one visit's worth of photos. Membership comes from the folder's manifest
 first, then from the posting log (by content hash); the remaining photos are
 grouped by the gap between capture times and stay unconfirmed until the manifest
-records them.
+records them. A client that also posts videos gets each video as its own item.
 """
 
 from __future__ import annotations
@@ -17,6 +17,8 @@ from typing import Any
 from zoneinfo import ZoneInfo
 
 from shared import scheduling
+from shared.social_profile import media_kinds, platform_problem
+from shared.social_scan import INSTAGRAM_MAX_BYTES
 
 IMAGE_EXTENSIONS = (".jpg", ".jpeg", ".png")
 UNSUPPORTED_IMAGE_EXTENSIONS = (".heic", ".heif", ".webp", ".jfif", ".tif", ".tiff", ".bmp", ".gif")
@@ -59,6 +61,17 @@ def job_key(earliest: datetime) -> str:
     return earliest.astimezone(timezone.utc).strftime("job-%Y%m%d-%H%M")
 
 
+def video_key(captured: datetime) -> str:
+    return captured.astimezone(timezone.utc).strftime("video-%Y%m%d-%H%M")
+
+
+def _free_key(make: Any, moment: datetime, is_taken: Any) -> str:
+    """The key for this minute, or for the first later minute whose key is free."""
+    while is_taken(make(moment)):
+        moment += timedelta(minutes=1)
+    return make(moment)
+
+
 def load_manifest(folder: str) -> dict[str, Any]:
     try:
         with open(os.path.join(folder, MANIFEST_NAME), encoding="utf-8") as fh:
@@ -91,12 +104,22 @@ def entry_is_for_job(entry: dict[str, Any], key: str, shas: set[str]) -> bool:
     return entry.get("jobKey") == key or entry.get("videoSha256") in shas
 
 
+def _queued_platforms(records: dict[str, Any], queue_entries: list[dict[str, Any]] | tuple, key: str,
+                      shas: set[str]) -> set[str]:
+    """Platforms already holding this job or video, by the posting log or a live queue entry."""
+    # The manifest key and the log key can differ, so look at every record that holds these files.
+    queued = {p for record in job_records(records, key, shas).values()
+              for p, state in record.get("platforms", {}).items() if state.get("state") == "queued"}
+    return queued | {e.get("platform") for e in queue_entries if entry_is_for_job(e, key, shas)}
+
+
 def find_new_jobs(profile: dict[str, Any], ledger: dict[str, Any], *, folder: str | None = None,
                   queue_entries: list[dict[str, Any]] | tuple = ()) -> dict[str, Any]:
     """Scan the Ready folder.
 
     queue_entries are the business's pending/processing S3 queue entries; a platform with an entry
-    for the job (by jobKey or photo hash) counts as queued even if the posting log missed it.
+    for the job (by jobKey or photo hash) or the video (by hash) counts as queued even if the
+    posting log missed it.
     """
     folder = folder or profile["readyFolder"]
     cutoff = datetime.fromisoformat(profile["baselineCutoff"].replace("Z", "+00:00"))
@@ -107,25 +130,35 @@ def find_new_jobs(profile: dict[str, Any], ledger: dict[str, Any], *, folder: st
     manifest_jobs = manifest.get("jobs", {})
     sha_to_manifest = {sha: key for key, job in manifest_jobs.items() for sha in job.get("shas", ())}
     sha_to_record = {sha: key for key, record in records.items() for sha in record.get("files", ())}
+    # A platform switched on later never gets what was already scheduled then (no backfill).
+    excluded = {p: set(v.get("excludeSongs", ())) for p, v in profile.get("platformStarts", {}).items()}
+    # Only photo-job clients are scanned here, so a profile without `media` posts no videos.
+    posts_videos = "videos" in media_kinds({"media": "photo-jobs", **profile})
 
     skipped: list[dict[str, str]] = []
     photos: dict[str, tuple[datetime, dict[str, Any]]] = {}  # sha -> (captured, photo)
+    clips: dict[str, tuple[datetime, dict[str, Any]]] = {}  # sha -> (captured, video)
     for name in sorted(os.listdir(folder)):
         path = os.path.join(folder, name)
         if not os.path.isfile(path):
             continue
-        if name.lower().endswith(VIDEO_EXTENSIONS):
+        is_video = name.lower().endswith(VIDEO_EXTENSIONS)
+        if is_video and not posts_videos:
             skipped.append({"file": path, "reason": "videos are not part of the photo flow yet"})
         elif name.lower().endswith(UNSUPPORTED_IMAGE_EXTENSIONS):
             skipped.append({"file": path, "reason": "image type not supported; export as JPG or PNG"})
-        if not name.lower().endswith(IMAGE_EXTENSIONS):
+        if name.lower().endswith(IMAGE_EXTENSIONS):
+            found = photos
+        elif is_video and posts_videos:
+            found = clips
+        else:
             continue
         sha = scheduling.sha256_file(path)
-        if sha in photos or sha in dropped:
+        if sha in found or sha in dropped:
             continue
         captured, source = capture_time(path)
-        photos[sha] = (captured, {"file": path, "sha256": sha, "capturedAt": captured.isoformat(),
-                                  "captureSource": source, "bytes": os.path.getsize(path)})
+        found[sha] = (captured, {"file": path, "sha256": sha, "capturedAt": captured.isoformat(),
+                                 "captureSource": source, "bytes": os.path.getsize(path)})
 
     jobs: dict[str, dict[str, Any]] = {}
 
@@ -154,10 +187,7 @@ def find_new_jobs(profile: dict[str, Any], ledger: dict[str, Any], *, folder: st
     key = ""
     for captured, photo in loose:
         if previous is None or captured - previous > gap:
-            minute = captured
-            while job_key(minute) in taken:
-                minute += timedelta(minutes=1)
-            key = job_key(minute)
+            key = _free_key(job_key, captured, taken.__contains__)
             taken.add(key)
         previous = captured
         add(key, None, False, photo)
@@ -165,12 +195,30 @@ def find_new_jobs(profile: dict[str, Any], ledger: dict[str, Any], *, folder: st
     result: list[dict[str, Any]] = []
     for key, job in sorted(jobs.items(), key=lambda item: min(p["capturedAt"] for p in item[1]["photos"])):
         shas = {p["sha256"] for p in job["photos"]}
-        # The manifest key and the log key can differ, so look at every record that holds these photos.
-        queued = {p for record in job_records(records, key, shas).values()
-                  for p, state in record.get("platforms", {}).items() if state.get("state") == "queued"}
-        queued |= {e.get("platform") for e in queue_entries if entry_is_for_job(e, key, shas)}
-        missing = [p for p in profile["platforms"] if p not in queued]
+        queued = _queued_platforms(records, queue_entries, key, shas)
+        missing = [p for p in profile["platforms"] if p not in queued and key not in excluded.get(p, ())]
         if missing:
             job["photos"].sort(key=lambda p: p["capturedAt"])
             result.append({**job, "missingPlatforms": missing})
-    return {"jobs": result, "skipped": skipped, "baselineCount": baseline_count}
+    # Only where the schedule tools accept this client's videos.
+    accepts_videos = [p for p in profile["platforms"] if platform_problem(profile, p, "videos") is None]
+    videos: list[dict[str, Any]] = []
+    video_keys = set(records)
+    for captured, clip in sorted(clips.values(), key=lambda item: item[0]):
+        if captured < cutoff:
+            baseline_count += 1
+            continue
+        sha = clip["sha256"]
+        key = sha_to_record.get(sha) or _free_key(video_key, captured, video_keys.__contains__)
+        video_keys.add(key)
+        queued = _queued_platforms(records, queue_entries, key, {sha})
+        missing = [p for p in accepts_videos if p not in queued and key not in excluded.get(p, ())]
+        if not missing:
+            continue
+        # The job photographed closest to the video, if any photo is within the job gap.
+        near = min(((abs(photos[p["sha256"]][0] - captured), near_key) for near_key, job in jobs.items()
+                    for p in job["photos"]), default=None)
+        videos.append({"videoKey": key, **clip, "missingPlatforms": missing,
+                       "instagramTooLarge": clip["bytes"] > INSTAGRAM_MAX_BYTES,
+                       "nearJobKey": near[1] if near and near[0] <= gap else None})
+    return {"jobs": result, "videos": videos, "skipped": skipped, "baselineCount": baseline_count}

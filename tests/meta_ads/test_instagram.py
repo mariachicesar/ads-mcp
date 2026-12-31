@@ -10,7 +10,7 @@ from shared.errors import AdsMcpError
 from shared.models import ToolRequest
 from tests.fake_s3 import PreconditionFailed, fake_s3  # noqa: F401  (fixture)
 from tests.service_import import load_service_module
-from tests.social_fixtures import GOOD
+from tests.social_fixtures import GOOD, VIDEO_CAPTION
 
 instagram = load_service_module("meta-ads", "tools.instagram")
 
@@ -286,3 +286,102 @@ def test_instagram_cancel_ledger_failure_still_returns_result(ig_env, social_pro
 
     assert "ledgerWarning" in done["data"]["result"]
     assert any(k.startswith("queue/cancelled/") for k in ig_env["s3"].objects)
+
+
+# --- social profile ----------------------------------------------------------------------------
+
+def test_reel_refused_when_instagram_is_not_listed(ig_env, demo_profile, tmp_path):
+    demo_profile(platforms=["gbp", "facebook"], videoPlatforms=["facebook"])
+    with pytest.raises(AdsMcpError, match="platforms") as exc:
+        instagram.schedule_instagram_reel(ToolRequest(businessKey="demo-client", payload=_payload(tmp_path)), None)
+    assert exc.value.error_code == "REQUEST_INVALID" and ig_env["s3"].objects == {}
+
+
+def test_reel_needs_no_ad_account(ig_env, monkeypatch, tmp_path):
+    seen = []
+    monkeypatch.setattr(instagram, "load_meta_ads_config", lambda **kw: seen.append(kw.get("organic")) or dict(CONFIG))
+    instagram.schedule_instagram_reel(_req(_payload(tmp_path)), None)
+    assert seen == [True]
+
+
+# ── post_key (photo-job clients) ─────────────────────────────────────────────
+
+
+def _demo_payload(tmp_path, **extra):
+    f = tmp_path / "PXL_20260425_004000000.mp4"
+    f.write_bytes(b"clip")
+    return {"filePath": str(f), "scheduledTime": "2026-11-12T18:00:00", "caption": VIDEO_CAPTION,
+            "postKey": "video-20260425-0040", **extra}
+
+
+def _demo_req(payload, approval_id=None):
+    return ToolRequest(businessKey="demo-client", approvalId=approval_id, payload=payload)
+
+
+def test_video_is_logged_under_its_post_key_and_not_offered_twice(ig_env, demo_profile, tmp_path):
+    demo_profile()
+    payload = _demo_payload(tmp_path)
+    dry = instagram.schedule_instagram_reel(_demo_req(payload), None)
+    assert all(c["passed"] for c in dry["ruleChecks"])
+    instagram.schedule_instagram_reel(_demo_req(payload, dry["approvalId"]), None)
+    assert list(social_ledger.load("demo-client")["songs"]) == ["video-20260425-0040"]
+    entry = next(json.loads(v) for k, v in ig_env["s3"].objects.items() if k.startswith("queue/"))
+    assert entry["videoKey"].startswith("videos/demo-client/") and not {"postKey", "jobKey"} & set(entry)
+    again = instagram.schedule_instagram_reel(_demo_req(payload), None)
+    assert "approvalId" not in again
+    assert not next(c for c in again["ruleChecks"] if c["rule"] == "job-not-queued")["passed"]
+
+
+def test_post_key_is_required_for_a_photo_job_client(ig_env, demo_profile, tmp_path):
+    demo_profile()
+    payload = _demo_payload(tmp_path)
+    del payload["postKey"]
+    with pytest.raises(AdsMcpError, match="postKey"):
+        instagram.schedule_instagram_reel(_demo_req(payload), None)
+
+
+def test_blocked_city_blocks_a_reel(ig_env, demo_profile, tmp_path):
+    demo_profile()
+    payload = _demo_payload(tmp_path, caption=VIDEO_CAPTION.replace("Springfield", "Springfield and Capital City"))
+    r = instagram.schedule_instagram_reel(_demo_req(payload), None)
+    assert "approvalId" not in r
+    assert not next(c for c in r["ruleChecks"] if c["rule"] == "blocked-city")["passed"]
+
+
+def test_el_cuis_reel_rules_and_log_key_are_unchanged(ig_env, social_profile_dir, tmp_path):        # El Cuis pin
+    payload = _payload(tmp_path, caption=GOOD)
+    dry = instagram.schedule_instagram_reel(_req(payload), None)
+    assert [c["rule"] for c in dry["ruleChecks"]] == ["instagram-linked", "schedule-window", "caption-hook",
+                                                      "caption-https-link", "caption-hashtags", "caption-city", "phone"]
+    instagram.schedule_instagram_reel(_req(payload, dry["approvalId"]), None)
+    assert list(social_ledger.load("el-cuis")["songs"]) == ["reel"]
+    with pytest.raises(AdsMcpError, match="postKey"):
+        instagram.schedule_instagram_reel(_req({**payload, "postKey": "video-20260425-0040"}), None)
+
+
+def test_another_phone_number_blocks_a_reel(ig_env, demo_profile, tmp_path):
+    demo_profile()
+    caption = VIDEO_CAPTION.replace("Call 555-010-0199", "Call 555-010-0199 or 626-922-0091")
+    r = instagram.schedule_instagram_reel(_demo_req(_demo_payload(tmp_path, caption=caption)), None)
+    assert "approvalId" not in r
+    assert not next(c for c in r["ruleChecks"] if c["rule"] == "phone-own")["passed"]
+
+
+def test_a_photo_job_key_is_refused_for_a_reel(ig_env, demo_profile, tmp_path):
+    demo_profile()
+    payload = _demo_payload(tmp_path, postKey="job-20260425-0029", filePath=str(tmp_path / "missing.mp4"))
+    with pytest.raises(AdsMcpError, match="videoKey") as exc:
+        instagram.schedule_instagram_reel(_demo_req(payload), None)
+    assert exc.value.error_code == "REQUEST_INVALID" and ig_env["s3"].objects == {}
+
+
+def test_list_skips_unreadable_entries(ig_env):
+    _, entry_id = _queued(state="failed")
+    bad = "queue/pending/20261113T0200Z-bad.json"
+    ig_env["s3"].objects[bad] = b"{not json"
+    media_queue.quarantine(bad, "unreadable entry")  # leaves the raw entry and a .reason.txt in failed/
+
+    r = instagram.list_scheduled_social(_req({"states": ["failed"]}), None)
+
+    assert [e["id"] for e in r["data"]["entries"]] == [entry_id]
+    assert r["summary"].startswith("1 scheduled")

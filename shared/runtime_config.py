@@ -148,10 +148,15 @@ def load_google_ads_sdk_config(*, business_key: str, tool: str | None = None) ->
     )
 
 
-def load_meta_ads_config(*, business_key: str, tool: str | None = None) -> dict[str, Any]:
+def load_meta_ads_config(
+    *, business_key: str, tool: str | None = None, organic: bool = False
+) -> dict[str, Any]:
+    """Meta config for a business. `organic=True` is for Page and Instagram posts, which need no ad account."""
+    required = ("access_token", "page_id") if organic else (
+        "ad_account_id", "access_token", "app_id", "app_secret", "page_id")
     return load_platform_runtime_config(
         platform="meta-ads",
         business_key=business_key,
-        required_keys=("ad_account_id", "access_token", "app_id", "app_secret", "page_id"),
+        required_keys=required,
         tool=tool,
     )

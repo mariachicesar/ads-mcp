@@ -6,6 +6,7 @@ from datetime import datetime, timedelta, timezone
 import pytest
 
 from shared import approval_store, media_queue
+from shared.errors import AdsMcpError
 from shared.models import ToolRequest
 from tests.fake_s3 import PreconditionFailed, fake_s3  # noqa: F401  (fixture)
 from tests.service_import import load_service_module
@@ -227,3 +228,12 @@ def test_tiktok_execute_ledger_failure_still_returns_result(tt_env, fixed_now, s
     done = mod.schedule_inbox_video(_req(payload, dry["approvalId"]), None)
 
     assert done["data"]["result"]["entryId"] and "ledgerWarning" in done["data"]["result"]
+
+
+# --- social profile ----------------------------------------------------------------------------
+
+def test_refused_when_platform_is_not_listed(tt_env, fixed_now, demo_profile, tmp_path):
+    demo_profile()
+    with pytest.raises(AdsMcpError, match="platforms") as exc:
+        tt_env["mod"].schedule_inbox_video(ToolRequest(businessKey="demo-client", payload=_payload(tmp_path)), None)
+    assert exc.value.error_code == "REQUEST_INVALID" and tt_env["s3"].objects == {}

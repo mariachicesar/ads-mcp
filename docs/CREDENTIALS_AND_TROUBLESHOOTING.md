@@ -167,8 +167,11 @@ fresh dry run plus execute per platform.
 
 ## 10. RnR Electrician photo job posts
 
-RnR posts job photos, not videos. Follow `.claude/skills/schedule-rnr-posts/SKILL.md`.
-Only Google Business Profile is connected. Facebook and Instagram are not.
+RnR posts job photos, not videos. The flow runs through `.claude/skills/schedule-posts/SKILL.md`
+(`schedule-posts rnr-electrician`). Only Google Business Profile is connected. Facebook and
+Instagram stay off for RnR until the steps in `docs/META_CLIENT_ONBOARDING_RUNBOOK.md` are done.
+The local `meta-ads` server needs Pillow for photo posts. To add a client or a platform, see
+`docs/SOCIAL_CLIENT_ONBOARDING.md`.
 
 - Flow: `social_find_new_jobs` scans the Ready folder (`readyFolder` in
   `social/profiles/rnr-electrician.json`), `gbp_schedule_photo_post` dry-runs each job,
@@ -181,6 +184,23 @@ Only Google Business Profile is connected. Facebook and Instagram are not.
 - A photo queue entry holds its text in `postText`, not `summary`. An older runner fails on it
   (`KeyError: 'summary'`) and posts nothing. The job then stays logged as queued, and there is
   no tool yet to release it. So deploy first.
+- Deploy order: `shared/` goes to EC2 before or together with `scripts/run-scheduled-social.py`,
+  and an import check of the runner is run on EC2 before the next timer tick (the command is in
+  `docs/SOCIAL_CLIENT_ONBOARDING.md` section 5). A runner that loads an old
+  `shared/runtime_config.py` stops at start with "shared/ is older than the runner". It then
+  posts nothing for any client, and queue entries stay pending until `shared/` is deployed. Compare
+  the hashes (section 5) of `scripts/run-scheduled-social.py`, `shared/runtime_config.py` and
+  `shared/meta_photo_publish.py`.
+- Unknown outcome of a Facebook video or Reel sent with a `post_key` (photo-job clients): if Meta
+  does not clearly refuse the upload (a timeout, a server error, a lost response), the post stays
+  logged as queued and is not offered again. Look in Meta Business Suite, Content, Scheduled, and on
+  the Page if the slot has passed. A scheduled video is not on the Page before its slot. For a Page
+  video, `meta_ads_list_scheduled_page_videos` shows it too. If it is there, nothing more is needed.
+  If it is not, it is stuck: there is no tool yet to release it. A post marked failed is a definite
+  failure and can be planned again.
+- Known gap, only for calls without a `post_key` (`el-cuis`): a lost response on a Facebook video or
+  Reel still marks the post failed and offers it again, although it may be scheduled. Check Meta
+  Business Suite, Content, Scheduled, before rescheduling such a video.
 
 **EC2 checklist before the first real RnR post.** A matching runner hash is not enough. The
 user confirms all of these on EC2:
@@ -198,4 +218,7 @@ user confirms all of these on EC2:
 the RnR Business Profile before queuing more.
 
 Record it here when the user has confirmed the checklist and has seen the first post:
-not confirmed yet (2026-12-28).
+confirmed 2026-12-30. The EC2 checklist was verified on 2026-12-28 (hashes match merge commit
+0d6b41f, `gbp` enabled in the client file, the RnR GBP secret readable from EC2). The first
+post (job-20251203-0229) went out on 2026-12-30 at 6:00 PM Pacific, and the user checked it on
+the Business Profile: photo, text, link and Call button were all good.

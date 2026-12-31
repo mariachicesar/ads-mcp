@@ -10,14 +10,14 @@ from __future__ import annotations
 from datetime import datetime
 from typing import Any
 
-from shared import media_queue, social_ledger
+from shared import job_post, media_queue, social_ledger
 from shared.caption_rules import check_caption
 from shared.errors import AdsMcpError
 from shared.meta_ads_client import check_instagram_publish_access, get_instagram_user_id
 from shared.models import ToolRequest
 from shared.responses import build_change, build_rule_check, build_success_response
 from shared.runtime_config import load_meta_ads_config
-from shared.social_profile import load_profile
+from shared.social_profile import load_profile, platform_problem
 from tools import publish
 from tools.write import SERVICE_NAME, _invalid, _required, _write_flow
 
@@ -49,6 +49,11 @@ def _public(entry: dict[str, Any]) -> dict[str, Any]:
 def schedule_instagram_reel(request: ToolRequest, request_id: str | None) -> dict:
     tool = "schedule_instagram_reel"
     payload = request.payload
+    profile = load_profile(request.businessKey)
+    problem = platform_problem(profile, "instagram", "videos")
+    if problem:
+        raise _invalid(problem, tool)
+    key = job_post.post_key(profile, payload, tool)
     if payload.get("fileUrl"):
         raise _invalid("Instagram scheduling needs a local filePath (the video is stored in S3 until it posts).", tool)
     caption = _caption(payload, tool)
@@ -57,7 +62,7 @@ def schedule_instagram_reel(request: ToolRequest, request_id: str | None) -> dic
     if source["bytes"] > MAX_REEL_BYTES:
         raise _invalid(f"Video is {source['bytes']:,} bytes; Instagram Reels are limited to 300 MB.", tool)
 
-    config = load_meta_ads_config(business_key=request.businessKey, tool=tool)
+    config = load_meta_ads_config(business_key=request.businessKey, tool=tool, organic=True)
     try:
         ig_user_id = get_instagram_user_id(config, page_id=str(config.get("page_id")), tool=tool)
     except AdsMcpError as exc:
@@ -72,9 +77,10 @@ def schedule_instagram_reel(request: ToolRequest, request_id: str | None) -> dic
                          message=linked_msg),
         publish._schedule_window_check(when),
     ]
-    profile = load_profile(request.businessKey)
     if profile is not None:
         rule_checks.extend(check_caption(profile, caption))
+    rule_checks.extend(job_post.video_checks(profile, request.businessKey, key, sha, caption,
+                                             platform="instagram", label="Instagram"))
     entry = {
         "platform": "instagram", "businessKey": request.businessKey,
         "scheduledAt": when.strftime("%Y-%m-%dT%H:%M:%SZ"), "videoSha256": sha,
@@ -92,7 +98,8 @@ def schedule_instagram_reel(request: ToolRequest, request_id: str | None) -> dic
 
         return social_ledger.run_and_mark(
             request.businessKey, enabled=profile is not None, file_path=source["filePath"], sha256=sha,
-            platform="instagram", scheduled_at=entry["scheduledAt"], call=enqueue, ref_of=lambda r: r["entryId"])
+            platform="instagram", scheduled_at=entry["scheduledAt"], call=enqueue, ref_of=lambda r: r["entryId"],
+            key=key)
 
     described = publish._describe_time(when)
     return _write_flow(
@@ -149,7 +156,8 @@ def list_scheduled_social(request: ToolRequest, request_id: str | None) -> dict:
     unknown = [s for s in states if s not in media_queue.STATES]
     if unknown:
         raise _invalid(f"Unknown states {unknown}; use {list(media_queue.STATES)}.", tool)
-    entries = [_public(e) for e in media_queue.list_entries(states=states, business_key=request.businessKey)]
+    entries = [_public(e) for e in media_queue.list_entries(states=states, business_key=request.businessKey)
+               if not e.get("_invalid")]
     return build_success_response(
         service=SERVICE_NAME, tool=tool, mode="read", business_key=request.businessKey, request_id=request_id,
         summary=f"{len(entries)} scheduled social post(s) in states {list(states)}.", data={"entries": entries},

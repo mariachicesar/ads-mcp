@@ -68,7 +68,10 @@ def social_find_new_jobs(
     folder: Annotated[str | None, Field(description="Folder to scan; defaults to the profile's ready folder")] = None,
     previews: Annotated[bool, Field(description="Also make a small local copy (at most 768 px) of each photo and return its path as 'preview'")] = False,
 ) -> dict:
-    """List photo jobs that still need posting, oldest first. Unconfirmed groups are suggestions."""
+    """List photo jobs and videos that still need posting, oldest first. Unconfirmed groups are suggestions.
+
+    Videos are listed only for a business whose profile posts videos.
+    """
     request = ToolRequest(businessKey=business_key, payload={"folder": folder, "previews": previews})
     return _run_tool("social_find_new_jobs", lambda: find_new_jobs(request, None))
 
@@ -77,7 +80,7 @@ def social_find_new_jobs(
 def social_save_job_groups(
     business_key: _BK,
     jobs: Annotated[list[dict], Field(description="Jobs as {title, files: [paths], jobKey (optional)}")],
-    dropped: Annotated[list[str] | None, Field(description="Paths of photos never to post")] = None,
+    dropped: Annotated[list[str] | None, Field(description="Paths of photos or videos never to post")] = None,
 ) -> dict:
     """Call only after the user has confirmed the grouping. Writes one local file in the Ready folder; posts nothing."""
     request = ToolRequest(businessKey=business_key, payload={"jobs": jobs, "dropped": dropped or []})

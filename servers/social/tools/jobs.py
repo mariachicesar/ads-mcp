@@ -13,6 +13,7 @@ from typing import Any
 from shared import photo_jobs, scheduling, social_ledger
 from shared.models import ToolRequest
 from shared.responses import build_success_response
+from shared.social_profile import media_kinds
 from tools.read import SERVICE_NAME, _live_queue, _profile
 
 PREVIEW_MAX_EDGE = 768
@@ -21,7 +22,7 @@ _JOB_KEY = re.compile(r"job-\d{8}-\d{4}")
 
 def _photo_profile(business_key: str, tool: str) -> dict[str, Any]:
     profile = _profile(business_key, tool)
-    if profile.get("media") != "photo-jobs":
+    if "photo-jobs" not in media_kinds(profile):
         raise scheduling.invalid(f"business {business_key!r} does not post photo jobs.", tool)
     return profile
 
@@ -56,7 +57,9 @@ def find_new_jobs(request: ToolRequest, request_id: str | None) -> dict:
         _add_previews(photos)
     return build_success_response(
         service=SERVICE_NAME, tool=tool, mode="read", business_key=request.businessKey, request_id=request_id,
-        summary=f"{len(result['jobs'])} job(s) with {len(photos)} photo(s) to post.", data=result,
+        summary=f"{len(result['jobs'])} job(s) with {len(photos)} photo(s) and {len(result['videos'])} video(s) "
+                "to post.",
+        data=result,
     )
 
 
@@ -64,20 +67,24 @@ def _resolved(path: str) -> str:
     return os.path.normcase(os.path.realpath(path))
 
 
-def _photo(path: Any, folder: str, tool: str) -> tuple[str, datetime]:
+def _file(path: Any, folder: str, tool: str, extensions: tuple[str, ...] = photo_jobs.IMAGE_EXTENSIONS,
+          kind: str = "image") -> tuple[str, datetime]:
     """Check one path and return (content hash, capture time)."""
     if not isinstance(path, str) or not path.strip():
         raise scheduling.invalid("every file must be a path.", tool)
     root, real = _resolved(folder), _resolved(path)
     if os.path.dirname(real) != root:  # the scan does not look into subfolders
         raise scheduling.invalid(f"{path} is not directly in the Ready folder {folder}.", tool)
-    if not os.path.isfile(path) or not path.lower().endswith(photo_jobs.IMAGE_EXTENSIONS):
-        raise scheduling.invalid(f"{path} is not an existing image file.", tool)
+    if not os.path.isfile(path) or not path.lower().endswith(extensions):
+        raise scheduling.invalid(f"{path} is not an existing {kind} file.", tool)
     return scheduling.sha256_file(path), photo_jobs.capture_time(path)[0]
 
 
 def _read_groups(payload: dict[str, Any], folder: str, tool: str) -> tuple[list[dict[str, Any]], list[str]]:
-    """Validate the request; each photo may appear in only one job or in the dropped list."""
+    """Validate the request; each photo may appear in only one job or in the dropped list.
+
+    Jobs hold photos only; the dropped list may also hold videos.
+    """
     seen: set[str] = set()
     groups: list[dict[str, Any]] = []
     for job in payload.get("jobs") or []:
@@ -91,13 +98,15 @@ def _read_groups(payload: dict[str, Any], folder: str, tool: str) -> tuple[list[
             raise scheduling.invalid(f"jobKey {given!r} is not of the form job-YYYYMMDD-HHMM.", tool)
         if given and any(g["given"] == given for g in groups):
             raise scheduling.invalid(f"jobKey {given} is used by more than one job.", tool)
-        photos = dict(_photo(path, folder, tool) for path in job["files"])  # identical copies count once
+        photos = dict(_file(path, folder, tool) for path in job["files"])  # identical copies count once
         if seen & photos.keys():
             raise scheduling.invalid(f"job {title!r} has a photo that is in more than one group.", tool)
         seen |= photos.keys()
         groups.append({"title": title, "given": given, "shas": sorted(photos, key=photos.get),
                        "earliest": min(photos.values())})
-    dropped = list(dict.fromkeys(_photo(path, folder, tool)[0] for path in payload.get("dropped") or []))
+    droppable = photo_jobs.IMAGE_EXTENSIONS + photo_jobs.VIDEO_EXTENSIONS
+    dropped = list(dict.fromkeys(_file(path, folder, tool, droppable, "image or video")[0]
+                                 for path in payload.get("dropped") or []))
     if seen & set(dropped):
         raise scheduling.invalid("a photo is in more than one group: a job and the dropped list.", tool)
     return groups, dropped

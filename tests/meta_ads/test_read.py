@@ -1,5 +1,7 @@
 from __future__ import annotations
 
+import pytest
+
 from shared import meta_ads_client
 from shared.errors import AdsMcpError
 from shared.models import ToolRequest
@@ -160,3 +162,18 @@ def test_per_media_insight_failure_gives_nulls_and_one_warning(monkeypatch):
     data = _organic(monkeypatch, media=media, followers={1: 1})
     assert all(p["reach"] is None for p in data["instagram"]["posts"])
     assert sum("rejected insight metrics" in w for w in data["warnings"]) == 1
+
+
+@pytest.mark.parametrize("extra", [{}, {"ad_account_id": "123", "app_id": "a", "app_secret": "s"}],
+                         ids=["page-only", "full"])
+def test_organic_insights_needs_only_the_token_and_page(clients_dir, fake_secrets, monkeypatch, extra):
+    (clients_dir / "acme.json").write_text(
+        '{"businessKey":"acme","displayName":"Acme","platforms":{"meta-ads":{"enabled":true}}}'
+    )
+    fake_secrets.store["/ads-mcp/acme/meta-ads/config"] = {"access_token": "token", "page_id": "p1", **extra}
+    monkeypatch.setattr(read, "get_instagram_user_id", lambda config, **kw: None)
+    monkeypatch.setattr(read, "get_page_post_insights", lambda config, **kw: [])
+
+    response = read.get_organic_insights(ToolRequest(businessKey="acme"), None)
+
+    assert response["data"]["facebook"] == {"posts": []}

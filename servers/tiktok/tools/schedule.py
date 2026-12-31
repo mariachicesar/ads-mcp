@@ -16,7 +16,7 @@ from shared import media_queue, scheduling, social_ledger
 from shared.caption_rules import check_caption
 from shared.models import ToolRequest
 from shared.responses import build_change, build_rule_check, build_success_response
-from shared.social_profile import load_profile
+from shared.social_profile import load_profile, platform_problem
 
 SERVICE_NAME = "tiktok"
 PLATFORM = "tiktok"
@@ -61,6 +61,10 @@ def _daily_limit_check(business_key: str, when: datetime) -> dict[str, Any]:
 def schedule_inbox_video(request: ToolRequest, request_id: str | None) -> dict:
     tool = "tiktok_schedule_inbox_video"
     payload = request.payload
+    profile = load_profile(request.businessKey)
+    problem = platform_problem(profile, PLATFORM, "videos")
+    if problem:
+        raise scheduling.invalid(problem, tool)
     if payload.get("fileUrl"):
         raise scheduling.invalid("TikTok scheduling needs a local filePath (the video is stored in S3 until it is sent).", tool)
     caption = _caption(payload, tool)
@@ -68,7 +72,6 @@ def schedule_inbox_video(request: ToolRequest, request_id: str | None) -> dict:
     source, sha = scheduling.video_source(payload, tool)
 
     rule_checks = [scheduling.schedule_window_check(when, _now()), _daily_limit_check(request.businessKey, when)]
-    profile = load_profile(request.businessKey)
     if profile is not None:
         rule_checks.extend(check_caption(profile, caption))
     entry = {

@@ -21,7 +21,7 @@ from shared import media_queue, scheduling, social_ledger, video_probe
 from shared.caption_rules import check_hook, has_phone, looks_like_phone
 from shared.models import ToolRequest
 from shared.responses import build_change, build_rule_check, build_success_response
-from shared.social_profile import load_profile
+from shared.social_profile import load_profile, media_kinds, platform_problem
 
 SERVICE_NAME = "gbp"
 PLATFORM = "gbp"
@@ -112,9 +112,11 @@ def schedule_social_post(request: ToolRequest, request_id: str | None) -> dict:
     tool = "gbp_schedule_social_post"
     payload = request.payload
     profile = load_profile(request.businessKey)
-    if profile is not None and profile.get("media") == "photo-jobs":
-        raise scheduling.invalid(f"business '{request.businessKey}' posts photo jobs; use gbp_schedule_photo_post.",
-                                 tool)
+    problem = platform_problem(profile, PLATFORM, "videos")
+    if problem:
+        if profile is not None and "photo-jobs" in media_kinds(profile):
+            problem += " Photo jobs use gbp_schedule_photo_post."
+        raise scheduling.invalid(problem, tool)
     if payload.get("fileUrl"):
         raise scheduling.invalid("GBP scheduling needs a local filePath (a photo is taken from the video).", tool)
     summary = str(scheduling.required(payload, "summary", tool)).strip()

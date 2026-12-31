@@ -53,3 +53,18 @@ def test_enable_platform_refuses_twice(fake_s3, social_profile_dir):
     enable.enable_platform(path, "el-cuis", "youtube", now=NOW)
     with pytest.raises(SystemExit):
         enable.enable_platform(path, "el-cuis", "youtube", now=NOW)
+
+
+def test_backfill_leaves_the_snapshot_empty(fake_s3, social_profile_dir):
+    _seed()
+    path = social_profile_dir / "el-cuis.json"
+    updated = enable.enable_platform(path, "el-cuis", "youtube", now=NOW, backfill=True)
+    assert updated["platformStarts"]["youtube"]["excludeSongs"] == [] and "youtube" in updated["platforms"]
+    assert enable.LAST_UNRESOLVED == []          # nothing is snapshotted, so nothing can be missed
+
+
+@pytest.mark.parametrize("flags, excluded", [(["--backfill"], []), ([], ["grito", "reloj"])])
+def test_cli_backfill_flag(fake_s3, social_profile_dir, capsys, flags, excluded):
+    _seed()
+    assert enable.main(["--business-key", "el-cuis", "--platform", "youtube", "--dry-run", *flags]) == 0
+    assert json.loads(capsys.readouterr().out)["platformStarts"]["youtube"]["excludeSongs"] == excluded

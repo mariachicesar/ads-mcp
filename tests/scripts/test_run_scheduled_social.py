@@ -723,3 +723,176 @@ def test_main_registers_gbp_publisher(monkeypatch):
                         {"published": 0, "retried": 0, "failed": 0, "skipped": 0})
     runner.main()
     assert seen["gbp"] is runner.publish_gbp_entry
+
+
+# ── Facebook and Instagram photo posts ──────────────────────────────────────
+
+PHOTO_URLS = ["https://s3.test/images/demo-client/a.jpg", "https://s3.test/images/demo-client/b.jpg"]
+
+
+def _enqueue_meta_photo(platform: str, **extra) -> str:
+    """An entry as meta_ads_schedule_photo_post writes it."""
+    account = {"pageId": "999"} if platform == "facebook" else {"igUserId": "178"}
+    return media_queue.enqueue({
+        "platform": platform, "businessKey": "demo-client",
+        "scheduledAt": (NOW - timedelta(minutes=5)).strftime("%Y-%m-%dT%H:%M:%SZ"),
+        "videoSha256": "x", "postText": "Leaky valve replaced", "songKey": "job-20260425-0029",
+        "jobKey": "job-20260425-0029", "mediaType": "photo", "businessName": "Demo Plumbing",
+        "imageKeys": ["images/demo-client/a.jpg", "images/demo-client/b.jpg"], **account, **extra})
+
+
+def _log_photo_job(platform: str, key: str) -> None:
+    social_ledger.mark("demo-client", song_key="job-20260425-0029", sha256="x", platform=platform, state="queued",
+                       scheduled_at="2026-11-12T20:25:00Z", ref=_entry_id(key))
+
+
+def _photo_job_state(platform: str) -> str:
+    return social_ledger.load("demo-client")["songs"]["job-20260425-0029"]["platforms"][platform]["state"]
+
+
+@pytest.fixture
+def photo_calls(monkeypatch):
+    calls = {"instagram": [], "facebook": [], "config": [], "outcome": None, "page_token": "page-tok"}
+
+    def fake(platform):
+        def publish(config, **kw):
+            calls[platform].append(kw)
+            if calls["outcome"]:
+                raise calls["outcome"]
+            return {"postId": "p1"}
+        return publish
+
+    def fake_config(**kw):
+        calls["config"].append(kw)
+        return {"access_token": "tok", "page_id": "999"}
+
+    monkeypatch.setattr(runner, "load_meta_ads_config", fake_config)
+    monkeypatch.setattr(runner, "get_page_access_token", lambda config, *, page_id, tool=None: calls["page_token"])
+    monkeypatch.setattr(runner, "publish_instagram_photos", fake("instagram"))
+    monkeypatch.setattr(runner, "publish_facebook_photos", fake("facebook"))
+    monkeypatch.setattr(runner, "publish_reel", lambda *a, **k: pytest.fail("a photo entry must not use the Reel path"))
+    monkeypatch.setattr(media_queue, "presigned_get", lambda key, **kw: f"https://s3.test/{key}")
+    return calls
+
+
+def test_instagram_photo_entry_is_published_as_photos(fake_s3, photo_calls):
+    _enqueue_meta_photo("instagram")
+    assert runner.run_once(now=NOW, publishers=runner.PUBLISHERS)["published"] == 1
+    assert photo_calls["instagram"] == [{"ig_user_id": "178", "image_urls": PHOTO_URLS,
+                                         "caption": "Leaky valve replaced"}]
+
+
+def test_facebook_photo_entry_is_published_with_the_page_token(fake_s3, photo_calls):
+    _enqueue_meta_photo("facebook")
+    assert runner.run_once(now=NOW, publishers=runner.PUBLISHERS)["published"] == 1
+    assert photo_calls["facebook"] == [{"page_id": "999", "access_token": "page-tok", "image_urls": PHOTO_URLS,
+                                        "message": "Leaky valve replaced"}]
+
+
+@pytest.mark.parametrize("platform", ["instagram", "facebook"])
+def test_photo_entry_needs_no_ad_account(fake_s3, photo_calls, platform):
+    _enqueue_meta_photo(platform)
+    runner.run_once(now=NOW, publishers=runner.PUBLISHERS)
+    [config_call] = photo_calls["config"]
+    assert config_call["business_key"] == "demo-client" and config_call["organic"] is True
+
+
+@pytest.mark.parametrize("extra,text", [({"pageId": "123"}, "configured Page"), ({"mediaType": "video"}, "photo posts")])
+def test_facebook_entry_for_another_page_or_media_fails_before_posting(fake_s3, photo_calls, extra, text):
+    _enqueue_meta_photo("facebook", **extra)
+    runner.run_once(now=NOW, publishers=runner.PUBLISHERS)
+    assert photo_calls["facebook"] == [] and text in _states(fake_s3)["failed"][0]["lastError"]
+
+
+@pytest.mark.parametrize("token", ["", None])
+def test_facebook_entry_without_a_page_token_fails_before_posting(fake_s3, demo_profile, photo_calls, token):
+    demo_profile()
+    _log_photo_job("facebook", _enqueue_meta_photo("facebook"))
+    photo_calls["page_token"] = token
+    counts = runner.run_once(now=NOW, publishers=runner.PUBLISHERS)
+    assert photo_calls["facebook"] == [] and counts["failed"] == 1 and counts["retried"] == 0
+    assert "Page access token" in _states(fake_s3)["failed"][0]["lastError"]
+    assert _photo_job_state("facebook") == "failed"
+
+
+@pytest.mark.parametrize("platform,place", [("instagram", "Demo Plumbing Instagram account"),
+                                            ("facebook", "Demo Plumbing Facebook Page")])
+def test_photo_unknown_outcome_keeps_the_log_queued(fake_s3, demo_profile, photo_calls, platform, place):
+    demo_profile()
+    _log_photo_job(platform, _enqueue_meta_photo(platform))
+    photo_calls["outcome"] = runner.OutcomeUnknown("lost response")
+    counts = runner.run_once(now=NOW, publishers=runner.PUBLISHERS)
+    [failed] = _states(fake_s3)["failed"]
+    assert failed["lastError"] == f"lost response; check the {place} before re-scheduling this post"
+    assert failed["attempts"] == 1 and counts["retried"] == 0
+    assert _photo_job_state(platform) == "queued"
+
+
+@pytest.mark.parametrize("platform", ["instagram", "facebook"])
+def test_photo_definite_failure_marks_the_log_failed(fake_s3, demo_profile, photo_calls, platform):
+    demo_profile()
+    _log_photo_job(platform, _enqueue_meta_photo(platform))
+    photo_calls["outcome"] = _hard_fail()
+    runner.run_once(now=NOW, publishers=runner.PUBLISHERS)
+    assert _photo_job_state(platform) == "failed"
+
+
+@pytest.mark.parametrize("platform", ["instagram", "facebook"])
+def test_photo_transient_error_is_retried(fake_s3, photo_calls, platform):
+    _enqueue_meta_photo(platform)
+    photo_calls["outcome"] = _transient()
+    assert runner.run_once(now=NOW, publishers=runner.PUBLISHERS)["retried"] == 1
+    photo_calls["outcome"] = None
+    assert runner.run_once(now=NOW, publishers=runner.PUBLISHERS)["published"] == 1
+
+
+def test_older_runner_fails_closed_on_a_photo_entry(fake_s3, photo_calls):
+    entry = {"businessKey": "demo-client", "postText": "x", "mediaType": "photo", "igUserId": "178",
+             "imageKeys": ["images/demo-client/a.jpg"]}
+    with pytest.raises(KeyError, match="videoKey"):  # the Reel path is what an old runner runs
+        runner._publish_instagram_reel_entry(entry)
+
+
+def test_el_cuis_reel_entry_still_uses_the_reel_path(fake_s3, photo_calls, monkeypatch):
+    seen = []
+    monkeypatch.setattr(runner, "publish_reel", lambda config, **kw: seen.append(kw) or {"mediaId": "m9"})
+    _enqueue(NOW - timedelta(minutes=5))
+    assert runner.run_once(now=NOW, publishers=runner.PUBLISHERS)["published"] == 1
+    assert seen == [{"ig_user_id": "178", "video_url": "https://s3.test/videos/el-cuis/x.mp4", "caption": "hola",
+                     "share_to_feed": True}]
+    assert photo_calls["instagram"] == []
+
+
+def test_stale_facebook_processing_names_the_page(fake_s3):
+    key = _enqueue_meta_photo("facebook")
+    media_queue.move(key, "processing", updates={"claimedAt": (NOW - timedelta(minutes=61)).strftime("%Y-%m-%dT%H:%M:%SZ")})
+    runner.run_once(now=NOW, publishers={})
+    assert _states(fake_s3)["failed"][0]["lastError"] == "stale processing; check the Facebook Page before retrying"
+
+
+def test_publishers_cover_five_platforms():
+    assert set(runner.PUBLISHERS) == {"instagram", "tiktok", "youtube", "gbp", "facebook"}
+    assert runner.PUBLISHERS["facebook"] is runner.publish_facebook_entry
+
+
+def test_main_uses_the_publishers_table(monkeypatch):
+    seen = {}
+    monkeypatch.setattr(runner, "run_once", lambda *, now, publishers: seen.update(publishers) or
+                        {"published": 0, "retried": 0, "failed": 0, "skipped": 0})
+    runner.main()
+    assert seen == runner.PUBLISHERS
+
+
+def test_runner_refuses_to_start_with_an_older_runtime_config(fake_s3, monkeypatch):
+    _enqueue(NOW - timedelta(minutes=5))
+    before = dict(fake_s3.objects)
+
+    def old_loader(*, business_key, tool=None):
+        raise AssertionError("must not be called")
+
+    monkeypatch.setattr("shared.runtime_config.load_meta_ads_config", old_loader)
+    module = importlib.util.module_from_spec(_SPEC)
+    with pytest.raises(SystemExit) as exc:  # at import, so the documented import check fails too
+        _SPEC.loader.exec_module(module)
+    assert "shared/" in str(exc.value.code) and "older than the runner" in str(exc.value.code)
+    assert fake_s3.objects == before  # nothing was claimed

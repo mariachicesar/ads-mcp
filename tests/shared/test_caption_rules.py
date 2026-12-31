@@ -160,3 +160,30 @@ def test_rnr_profile_blocks_the_short_city_names():
     live = (root / "social/profiles/rnr-electrician.json").read_text(encoding="utf-8")
     assert live == (root / "tests/fixtures/social_profiles/rnr-electrician.json").read_text(encoding="utf-8")
     assert {"NoHo", "DTLA", "WeHo", "K-Town", "Ktown"} <= set(json.loads(live)["blockedCities"])
+
+
+DEMO = {"phone": "555-010-0199", "alwaysHashtags": ["#plumber", "#demoplumbing"]}
+
+
+@pytest.mark.parametrize("text,ok", [
+    ("Call 555-010-0199 today", True), ("No number here", True), ("Call (555) 010.0199", True),
+    ("Call 555-010-0199 or 626-922-0091", False), ("Call 626-922-0091", False)])
+def test_check_own_phone(text, ok):
+    assert caption_rules.check_own_phone(DEMO, text)["passed"] is ok
+
+
+def test_check_own_phone_without_a_profile_phone_blocks_any_number():
+    assert not caption_rules.check_own_phone({}, "Call 555-010-0199")["passed"]
+
+
+@pytest.mark.parametrize("text,ok", [("Clean work.", True), ("See https://x.example/a", False),
+                                     ("see WWW.x.example", False), ("HTTP://x.example", False)])
+def test_check_no_links(text, ok):
+    assert caption_rules.check_no_links(text)["passed"] is ok
+
+
+@pytest.mark.parametrize("text,ok", [
+    ("Hook\n\n#Plumber #demoplumbing #pipes", True), ("Hook #plumber", False),
+    ("Hook\n#plumber #demoplumbing\nCall us", False), (None, False)])
+def test_check_always_hashtags(text, ok):
+    assert caption_rules.check_always_hashtags(DEMO, text)["passed"] is ok

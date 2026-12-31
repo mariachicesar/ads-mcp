@@ -77,6 +77,16 @@ class FakeYouTube:
 
 
 @pytest.fixture
+def social_profile_dir(social_profile_dir):
+    """The frozen profile lists three platforms; the live one also lists youtube."""
+    path = social_profile_dir / "el-cuis.json"
+    profile = json.loads(path.read_text(encoding="utf-8"))
+    profile["platforms"].append("youtube")
+    path.write_text(json.dumps(profile), encoding="utf-8")
+    return social_profile_dir
+
+
+@pytest.fixture
 def mod(monkeypatch, fake_s3):
     monkeypatch.setattr(approval_store, "_MEMORY_APPROVAL_STORE", approval_store.InMemoryApprovalStore())
     m = load_service_module("youtube", "tools.schedule")
@@ -428,3 +438,14 @@ def test_http_4xx_on_insert_marks_failed(ctx, execute, social_profile_dir, monke
         execute()
 
     assert _logged(ctx["s3"])["state"] == "failed"
+
+
+# --- social profile ----------------------------------------------------------------------------
+
+def test_refused_when_platform_is_not_listed(ctx, demo_profile):
+    demo_profile()
+    request = ToolRequest(businessKey="demo-client", dryRun=True, payload=_payload(ctx))
+    with pytest.raises(AdsMcpError, match="platforms") as exc:
+        ctx["mod"].schedule_video(request, None)
+    assert exc.value.error_code == "REQUEST_INVALID"
+    assert ctx["s3"].objects == {} and ctx["yt"].uploads == [] and ctx["yt"].inserted == []
