@@ -11,7 +11,8 @@
   "phone": "818-430-4020",
   "hookMaxChars": 150,
   "alwaysHashtags": ["#electrician", "#losangeleselectrician", "#rnrelectrician"],
-  "media": "photo-jobs",
+  "media": ["photo-jobs", "videos"],
+  "videoPlatforms": ["facebook", "instagram"],
   "jobGapMinutes": 120,
   "gbpLanguage": "en",
   "language": "en",
@@ -24,5 +25,9 @@
     "horizonDays": 28,
     "minLeadMinutes": 60
   },
-  "platforms": ["gbp"]
+  "platforms": ["gbp", "facebook", "instagram"],
+  "platformStarts": {
+    "facebook": {"at": "2026-12-31T20:56:01Z", "excludeSongs": []},
+    "instagram": {"at": "2026-12-31T20:56:02Z", "excludeSongs": []}
+  }
 }

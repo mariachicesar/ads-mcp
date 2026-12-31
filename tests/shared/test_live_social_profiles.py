@@ -34,3 +34,13 @@ def test_rnr_live_profile_writes_english():
     profile = json.loads((LIVE_DIR / "rnr-electrician.json").read_text(encoding="utf-8"))
 
     assert profile.get("language") == "en"
+
+
+def test_rnr_live_profile_posts_photos_everywhere_and_videos_to_meta_only():
+    profile = json.loads((LIVE_DIR / "rnr-electrician.json").read_text(encoding="utf-8"))
+
+    assert profile["platforms"] == ["gbp", "facebook", "instagram"]
+    allowed = {kind: [p for p in social_ledger.PLATFORMS if social_profile.platform_problem(profile, p, kind) is None]
+               for kind in ("photo-jobs", "videos")}
+    assert set(allowed["photo-jobs"]) == {"gbp", "facebook", "instagram"}
+    assert set(allowed["videos"]) == {"facebook", "instagram"}

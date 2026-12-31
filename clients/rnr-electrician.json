@@ -8,6 +8,6 @@
     "analytics":      { "enabled": true },
     "search-console": { "enabled": true,  "site_url": "sc-domain:rnrelectrician.com" },
     "gbp":            { "enabled": true,  "gbp_account_id": "accounts/105069442623176324112", "gbp_location_id": "8235325574422960441" },
-    "meta-ads":       { "enabled": false }
+    "meta-ads":       { "enabled": true }
   }
 }
