@@ -13,6 +13,7 @@ from typing import Any
 from shared import photo_jobs, scheduling, social_ledger
 from shared.models import ToolRequest
 from shared.responses import build_success_response
+from shared.social_profile import media_kinds
 from tools.read import SERVICE_NAME, _live_queue, _profile
 
 PREVIEW_MAX_EDGE = 768
@@ -21,7 +22,7 @@ _JOB_KEY = re.compile(r"job-\d{8}-\d{4}")
 
 def _photo_profile(business_key: str, tool: str) -> dict[str, Any]:
     profile = _profile(business_key, tool)
-    if profile.get("media") != "photo-jobs":
+    if "photo-jobs" not in media_kinds(profile):
         raise scheduling.invalid(f"business {business_key!r} does not post photo jobs.", tool)
     return profile
 

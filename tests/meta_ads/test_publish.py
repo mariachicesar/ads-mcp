@@ -409,3 +409,24 @@ def test_page_tools_without_profile_write_no_ledger(reel_env, fake_s3, fixed_now
     publish.schedule_page_video(_req(payload, dry["approvalId"]), None)
 
     assert not any(k.startswith("ledger/") for k in fake_s3.objects)
+
+
+# --- social profile ----------------------------------------------------------------------------
+
+@pytest.mark.parametrize("tool", ["schedule_page_reel", "schedule_page_video"])
+def test_page_tools_refused_when_facebook_is_not_listed(tool, reel_env, demo_profile, fixed_now, tmp_path):
+    demo_profile(platforms=["gbp", "instagram"], videoPlatforms=["instagram"])
+    with pytest.raises(AdsMcpError, match="platforms") as exc:
+        getattr(publish, tool)(ToolRequest(businessKey="demo-client", payload=_sched(tmp_path)), None)
+    assert exc.value.error_code == "REQUEST_INVALID" and reel_env["calls"] == []
+
+
+def test_only_the_ad_upload_needs_an_ad_account(reel_env, fake_s3, monkeypatch, fixed_now, tmp_path):
+    seen = []
+    monkeypatch.setattr(publish, "load_meta_ads_config", lambda **kw: seen.append(kw.get("organic", False)) or dict(CONFIG))
+    monkeypatch.setattr(publish, "_graph_request", lambda *a, **kw: {"data": []})
+    publish.schedule_page_video(_req(_sched(tmp_path)), None)
+    publish.schedule_page_reel(_req(_sched(tmp_path)), None)
+    publish.list_scheduled_page_videos(_req({}), None)
+    publish.upload_ad_video(_req({"filePath": str(_video(tmp_path)), "name": "V1"}), None)
+    assert seen == [True, True, True, False]

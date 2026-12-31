@@ -20,7 +20,7 @@ from shared.caption_rules import check_caption, song_name, starts_with_song
 from shared.errors import AdsMcpError
 from shared.models import ToolRequest
 from shared.responses import build_change, build_rule_check, build_success_response
-from shared.social_profile import load_profile
+from shared.social_profile import load_profile, platform_problem
 
 SERVICE_NAME = "youtube"
 PLATFORM = "youtube"
@@ -128,6 +128,10 @@ def _upload(yt, file_path: str, body: dict[str, Any]) -> str:
 def schedule_video(request: ToolRequest, request_id: str | None) -> dict:
     tool = "youtube_schedule_video"
     payload = request.payload
+    profile = load_profile(request.businessKey)
+    problem = platform_problem(profile, PLATFORM, "videos")
+    if problem:
+        raise scheduling.invalid(problem, tool)
     if payload.get("fileUrl"):
         raise scheduling.invalid("YouTube scheduling needs a local filePath (it is uploaded from this machine).", tool)
     when = scheduling.parse_schedule_time(scheduling.required(payload, "scheduledTime", tool), tool)
@@ -140,7 +144,6 @@ def schedule_video(request: ToolRequest, request_id: str | None) -> dict:
 
     rule_checks = [scheduling.schedule_window_check(when, _now()), _title_check(title, file_path),
                    _format_check(info, short)]
-    profile = load_profile(request.businessKey)
     if profile is not None:
         rule_checks.extend(check_caption(profile, description))
 

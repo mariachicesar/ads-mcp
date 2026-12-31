@@ -5,6 +5,7 @@ from datetime import datetime, timezone
 import pytest
 
 from shared import media_queue, social_ledger
+from shared.errors import AdsMcpError
 from shared.models import ToolRequest
 from tests.fake_s3 import fake_s3  # noqa: F401  (fixture)
 from tests.service_import import load_service_module
@@ -98,3 +99,12 @@ def test_unknown_business_is_request_invalid(read, fn):
         getattr(read, fn)(_req(key="nobody"), None)
     assert exc.value.error_code == "REQUEST_INVALID"
     assert "no social profile" in exc.value.message
+
+
+# --- social profile ----------------------------------------------------------------------------
+
+def test_find_new_videos_refuses_a_photo_job_client(read, demo_profile, tmp_path):
+    demo_profile(readyFolder=str(tmp_path))
+    with pytest.raises(AdsMcpError, match="social_find_new_jobs") as exc:
+        read.find_new_videos(ToolRequest(businessKey="demo-client", payload={}), None)
+    assert exc.value.error_code == "REQUEST_INVALID"

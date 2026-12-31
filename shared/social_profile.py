@@ -49,6 +49,8 @@ def platform_problem(profile: dict | None, platform: str, media: str) -> str | N
 
     A business without a profile is not restricted.
     """
+    if media not in MEDIA_KINDS:
+        raise ValueError(f"media must be one of {MEDIA_KINDS}, got {media!r}")
     if profile is None:
         return None
     key = profile.get("businessKey")

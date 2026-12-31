@@ -8,7 +8,7 @@ from typing import Any
 from shared import media_queue, scheduling, social_ledger, social_scan, social_slots
 from shared.models import ToolRequest
 from shared.responses import build_success_response
-from shared.social_profile import load_profile
+from shared.social_profile import load_profile, media_kinds
 
 SERVICE_NAME = "social"
 
@@ -36,6 +36,9 @@ def _live_queue(business_key: str) -> list[dict[str, Any]]:
 def find_new_videos(request: ToolRequest, request_id: str | None) -> dict:
     tool = "social_find_new_videos"
     profile = _profile(request.businessKey, tool)
+    if "photo-jobs" in media_kinds(profile):
+        raise scheduling.invalid(
+            f"business {request.businessKey!r} posts photo jobs; its videos come from social_find_new_jobs.", tool)
     ledger = social_ledger.load(request.businessKey)
     queued = [e for e in _live_queue(request.businessKey) if not e.get("_invalid")]
     try:

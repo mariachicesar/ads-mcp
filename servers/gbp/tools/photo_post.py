@@ -20,7 +20,7 @@ from shared.caption_rules import check_blocked_cities, check_hook, check_job_cit
 from shared.models import ToolRequest
 from shared.photo_jobs import IMAGE_EXTENSIONS, entry_is_for_job, job_records
 from shared.responses import build_change, build_rule_check
-from shared.social_profile import load_profile
+from shared.social_profile import load_profile, platform_problem
 from tools.social_post import MAX_POST_CHARS, PLATFORM, RUNNER_INTERVAL_MINUTES, SERVICE_NAME, _now, _phone_check
 
 JOB_KEY_RE = re.compile(r"job-\d{8}-\d{4}")
@@ -102,6 +102,9 @@ def schedule_photo_post(request: ToolRequest, request_id: str | None) -> dict:
     profile = load_profile(request.businessKey)
     if profile is None:
         raise scheduling.invalid(f"no social profile for business '{request.businessKey}'.", tool)
+    problem = platform_problem(profile, PLATFORM, "photo-jobs")
+    if problem:
+        raise scheduling.invalid(problem, tool)
     job_key = str(scheduling.required(payload, "jobKey", tool))
     if not JOB_KEY_RE.fullmatch(job_key):
         raise scheduling.invalid(f"jobKey must look like job-YYYYMMDD-HHMM, got {job_key!r}.", tool)

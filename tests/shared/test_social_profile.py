@@ -64,3 +64,9 @@ def test_demo_profile_fixture_writes_the_overrides(demo_profile):
 
     assert written == {**DEMO, "platforms": ["gbp"]}
     assert social_profile.load_profile("demo-client") == written
+
+
+def test_platform_problem_rejects_unknown_media():
+    for profile in (DEMO, None):
+        with pytest.raises(ValueError, match="media"):
+            social_profile.platform_problem(profile, "facebook", "video")

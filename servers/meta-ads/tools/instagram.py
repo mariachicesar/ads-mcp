@@ -17,7 +17,7 @@ from shared.meta_ads_client import check_instagram_publish_access, get_instagram
 from shared.models import ToolRequest
 from shared.responses import build_change, build_rule_check, build_success_response
 from shared.runtime_config import load_meta_ads_config
-from shared.social_profile import load_profile
+from shared.social_profile import load_profile, platform_problem
 from tools import publish
 from tools.write import SERVICE_NAME, _invalid, _required, _write_flow
 
@@ -49,6 +49,10 @@ def _public(entry: dict[str, Any]) -> dict[str, Any]:
 def schedule_instagram_reel(request: ToolRequest, request_id: str | None) -> dict:
     tool = "schedule_instagram_reel"
     payload = request.payload
+    profile = load_profile(request.businessKey)
+    problem = platform_problem(profile, "instagram", "videos")
+    if problem:
+        raise _invalid(problem, tool)
     if payload.get("fileUrl"):
         raise _invalid("Instagram scheduling needs a local filePath (the video is stored in S3 until it posts).", tool)
     caption = _caption(payload, tool)
@@ -57,7 +61,7 @@ def schedule_instagram_reel(request: ToolRequest, request_id: str | None) -> dic
     if source["bytes"] > MAX_REEL_BYTES:
         raise _invalid(f"Video is {source['bytes']:,} bytes; Instagram Reels are limited to 300 MB.", tool)
 
-    config = load_meta_ads_config(business_key=request.businessKey, tool=tool)
+    config = load_meta_ads_config(business_key=request.businessKey, tool=tool, organic=True)
     try:
         ig_user_id = get_instagram_user_id(config, page_id=str(config.get("page_id")), tool=tool)
     except AdsMcpError as exc:
@@ -72,7 +76,6 @@ def schedule_instagram_reel(request: ToolRequest, request_id: str | None) -> dic
                          message=linked_msg),
         publish._schedule_window_check(when),
     ]
-    profile = load_profile(request.businessKey)
     if profile is not None:
         rule_checks.extend(check_caption(profile, caption))
     entry = {

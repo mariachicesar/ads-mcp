@@ -286,3 +286,19 @@ def test_instagram_cancel_ledger_failure_still_returns_result(ig_env, social_pro
 
     assert "ledgerWarning" in done["data"]["result"]
     assert any(k.startswith("queue/cancelled/") for k in ig_env["s3"].objects)
+
+
+# --- social profile ----------------------------------------------------------------------------
+
+def test_reel_refused_when_instagram_is_not_listed(ig_env, demo_profile, tmp_path):
+    demo_profile(platforms=["gbp", "facebook"], videoPlatforms=["facebook"])
+    with pytest.raises(AdsMcpError, match="platforms") as exc:
+        instagram.schedule_instagram_reel(ToolRequest(businessKey="demo-client", payload=_payload(tmp_path)), None)
+    assert exc.value.error_code == "REQUEST_INVALID" and ig_env["s3"].objects == {}
+
+
+def test_reel_needs_no_ad_account(ig_env, monkeypatch, tmp_path):
+    seen = []
+    monkeypatch.setattr(instagram, "load_meta_ads_config", lambda **kw: seen.append(kw.get("organic")) or dict(CONFIG))
+    instagram.schedule_instagram_reel(_req(_payload(tmp_path)), None)
+    assert seen == [True]

@@ -25,6 +25,16 @@ def _load():
 
 
 @pytest.fixture
+def social_profile_dir(social_profile_dir):
+    """The frozen profile lists three platforms; the live one also lists gbp."""
+    path = social_profile_dir / "el-cuis.json"
+    profile = json.loads(path.read_text(encoding="utf-8"))
+    profile["platforms"].append("gbp")
+    path.write_text(json.dumps(profile), encoding="utf-8")
+    return social_profile_dir
+
+
+@pytest.fixture
 def gbp_env(monkeypatch, fake_s3, tmp_path):
     monkeypatch.setattr(approval_store, "_MEMORY_APPROVAL_STORE", approval_store.InMemoryApprovalStore())
     monkeypatch.setenv("LOCALAPPDATA", str(tmp_path / "localappdata"))
@@ -284,4 +294,14 @@ def test_photo_job_business_is_refused(gbp_env, social_profile_dir):
     request = ToolRequest(businessKey="rnr-electrician", dryRun=True, payload=_payload(gbp_env["tmp"]))
     with pytest.raises(AdsMcpError, match="gbp_schedule_photo_post") as exc:
         gbp_env["mod"].schedule_social_post(request, None)
+    assert exc.value.error_code == "REQUEST_INVALID" and gbp_env["frames"] == []
+
+
+# --- social profile ----------------------------------------------------------------------------
+
+def test_video_refused_when_gbp_is_not_a_video_platform(gbp_env, demo_profile):
+    demo_profile()
+    with pytest.raises(AdsMcpError, match="videoPlatforms") as exc:
+        gbp_env["mod"].schedule_social_post(
+            ToolRequest(businessKey="demo-client", dryRun=True, payload=_payload(gbp_env["tmp"])), None)
     assert exc.value.error_code == "REQUEST_INVALID" and gbp_env["frames"] == []

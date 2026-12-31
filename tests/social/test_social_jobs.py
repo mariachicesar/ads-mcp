@@ -297,3 +297,10 @@ def test_mcp_tool_passes_previews_through(env):
     tool = getattr(server.social_find_new_jobs, "fn", server.social_find_new_jobs)
     assert "preview" not in tool("rnr-electrician")["data"]["jobs"][0]["photos"][0]
     assert "preview" in tool("rnr-electrician", previews=True)["data"]["jobs"][0]["photos"][0]
+
+
+# --- a client with photo jobs and videos -------------------------------------------------------
+
+def test_find_new_jobs_accepts_a_client_with_both_media(env, demo_profile):
+    demo_profile(readyFolder=str(env["folder"]))
+    assert len(env["mod"].find_new_jobs(_req(key="demo-client"), None)["data"]["jobs"]) == 2
