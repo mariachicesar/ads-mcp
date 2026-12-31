@@ -28,7 +28,7 @@ from shared.runtime_config import load_meta_ads_config
 from shared.social_profile import load_profile, platform_problem
 from tools.write import SERVICE_NAME, _invalid, _required, _write_flow
 
-from shared import scheduling, social_ledger
+from shared import job_post, scheduling, social_ledger
 from shared.scheduling import (  # noqa: F401  (re-exported for callers and tests)
     MAX_LEAD, MAX_VIDEO_BYTES, MIN_LEAD, SCHEDULE_TZ, VIDEO_EXTENSIONS,
 )
@@ -92,14 +92,22 @@ def upload_ad_video(request: ToolRequest, request_id: str | None) -> dict:
 
 
 def _mark_facebook(request: ToolRequest, profile: Any, source: dict[str, Any], sha: str | None,
-                   when: datetime, call: Any) -> dict[str, Any]:
+                   when: datetime, call: Any, key: str | None = None) -> dict[str, Any]:
     """Run a Facebook schedule call and log it (only for profiled businesses)."""
     file_path = source.get("filePath")
     return social_ledger.run_and_mark(
         request.businessKey, enabled=profile is not None and bool(file_path), file_path=file_path or "",
         sha256=sha or "", platform="facebook",
         scheduled_at=when.astimezone(timezone.utc).strftime("%Y-%m-%dT%H:%M:%SZ"),
-        call=call, ref_of=lambda r: r.get("videoId"))
+        call=call, ref_of=lambda r: r.get("videoId"), key=key)
+
+
+def _post_key(profile: Any, payload: dict[str, Any], tool: str) -> str | None:
+    """job_post.post_key; a keyed video must be a local file, or the posting log could not record it."""
+    key = job_post.post_key(profile, payload, tool)
+    if key and payload.get("fileUrl"):
+        raise _invalid("This business needs a local filePath, not fileUrl: the posting log records the file.", tool)
+    return key
 
 
 def schedule_page_video(request: ToolRequest, request_id: str | None) -> dict:
@@ -109,6 +117,7 @@ def schedule_page_video(request: ToolRequest, request_id: str | None) -> dict:
     problem = platform_problem(profile, "facebook", "videos")
     if problem:
         raise _invalid(problem, tool)
+    key = _post_key(profile, payload, tool)
     description = _required(payload, "description", tool)
     when = _parse_schedule_time(_required(payload, "scheduledTime", tool), tool)
     source, sha = _video_source(payload, tool)
@@ -125,6 +134,8 @@ def schedule_page_video(request: ToolRequest, request_id: str | None) -> dict:
     rule_checks = [_page_check(config, page_id), _schedule_window_check(when)]
     if profile is not None:
         rule_checks.extend(check_caption(profile, description))
+    rule_checks.extend(job_post.video_checks(profile, request.businessKey, key, sha, description,
+                                             platform="facebook", label="Facebook"))
     changes = [build_change(field="page_video", label="Scheduled Page video", before=None,
                             after={**fields, "file": file}, resource_type="page_video")]
 
@@ -135,7 +146,7 @@ def schedule_page_video(request: ToolRequest, request_id: str | None) -> dict:
                                 file_url=source.get("fileUrl"), access_token=page_token, tool=tool)
             return {"videoId": result.get("id")}
 
-        return _mark_facebook(request, profile, source, sha, when, post)
+        return _mark_facebook(request, profile, source, sha, when, post, key)
 
     return _write_flow(
         request, request_id, tool=tool, rule_checks=rule_checks, changes=changes,
@@ -154,6 +165,7 @@ def schedule_page_reel(request: ToolRequest, request_id: str | None) -> dict:
     problem = platform_problem(profile, "facebook", "videos")
     if problem:
         raise _invalid(problem, tool)
+    key = _post_key(profile, payload, tool)
     description = _required(payload, "description", tool)
     when = _parse_schedule_time(_required(payload, "scheduledTime", tool), tool)
     source, sha = _video_source(payload, tool)
@@ -167,11 +179,13 @@ def schedule_page_reel(request: ToolRequest, request_id: str | None) -> dict:
     rule_checks = [_page_check(config, page_id), _schedule_window_check(when)]
     if profile is not None:
         rule_checks.extend(check_caption(profile, description))
+    rule_checks.extend(job_post.video_checks(profile, request.businessKey, key, sha, description,
+                                             platform="facebook", label="Facebook"))
     changes = [build_change(field="page_reel", label="Scheduled Page Reel", before=None,
                             after={**finish, "file": file}, resource_type="page_reel")]
 
     def execute() -> dict[str, Any]:
-        return _mark_facebook(request, profile, source, sha, when, schedule)
+        return _mark_facebook(request, profile, source, sha, when, schedule, key)
 
     def schedule() -> dict[str, Any]:
         page_token = get_page_access_token(config, page_id=page_id, tool=tool)

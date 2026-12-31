@@ -10,7 +10,7 @@ from __future__ import annotations
 from datetime import datetime
 from typing import Any
 
-from shared import media_queue, social_ledger
+from shared import job_post, media_queue, social_ledger
 from shared.caption_rules import check_caption
 from shared.errors import AdsMcpError
 from shared.meta_ads_client import check_instagram_publish_access, get_instagram_user_id
@@ -53,6 +53,7 @@ def schedule_instagram_reel(request: ToolRequest, request_id: str | None) -> dic
     problem = platform_problem(profile, "instagram", "videos")
     if problem:
         raise _invalid(problem, tool)
+    key = job_post.post_key(profile, payload, tool)
     if payload.get("fileUrl"):
         raise _invalid("Instagram scheduling needs a local filePath (the video is stored in S3 until it posts).", tool)
     caption = _caption(payload, tool)
@@ -78,6 +79,8 @@ def schedule_instagram_reel(request: ToolRequest, request_id: str | None) -> dic
     ]
     if profile is not None:
         rule_checks.extend(check_caption(profile, caption))
+    rule_checks.extend(job_post.video_checks(profile, request.businessKey, key, sha, caption,
+                                             platform="instagram", label="Instagram"))
     entry = {
         "platform": "instagram", "businessKey": request.businessKey,
         "scheduledAt": when.strftime("%Y-%m-%dT%H:%M:%SZ"), "videoSha256": sha,
@@ -95,7 +98,8 @@ def schedule_instagram_reel(request: ToolRequest, request_id: str | None) -> dic
 
         return social_ledger.run_and_mark(
             request.businessKey, enabled=profile is not None, file_path=source["filePath"], sha256=sha,
-            platform="instagram", scheduled_at=entry["scheduledAt"], call=enqueue, ref_of=lambda r: r["entryId"])
+            platform="instagram", scheduled_at=entry["scheduledAt"], call=enqueue, ref_of=lambda r: r["entryId"],
+            key=key)
 
     described = publish._describe_time(when)
     return _write_flow(

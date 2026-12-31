@@ -1,4 +1,7 @@
+import pytest
+
 from shared import job_post, media_queue, social_ledger
+from shared.errors import AdsMcpError
 from tests.fake_s3 import fake_s3  # noqa: F401  (fixture)
 
 KEY = "job-20260425-0029"
@@ -30,3 +33,13 @@ def test_duplicate_checks_flag_a_photo_logged_under_another_key(fake_s3):
 def test_post_key_pattern():
     assert job_post.POST_KEY_RE.fullmatch("video-20260425-0040") and job_post.POST_KEY_RE.fullmatch(KEY)
     assert not job_post.POST_KEY_RE.fullmatch("Reloj") and not job_post.JOB_KEY_RE.fullmatch("video-20260425-0040")
+
+
+def test_post_key_is_required_only_for_photo_job_clients():
+    demo, songs = {"media": ["photo-jobs", "videos"]}, {"platforms": ["instagram"]}
+    assert job_post.post_key(demo, {"postKey": "video-20260425-0040"}, "t") == "video-20260425-0040"
+    assert job_post.post_key(songs, {}, "t") is None and job_post.post_key(None, {}, "t") is None
+    for profile, payload in ((demo, {}), (demo, {"postKey": "Reloj"}), (songs, {"postKey": "video-20260425-0040"}),
+                             (None, {"postKey": "video-20260425-0040"})):
+        with pytest.raises(AdsMcpError):
+            job_post.post_key(profile, payload, "t")

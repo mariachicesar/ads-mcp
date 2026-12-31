@@ -7,8 +7,10 @@ import re
 from typing import Any
 
 from shared import media_queue, scheduling, social_ledger
+from shared.caption_rules import check_blocked_cities
 from shared.photo_jobs import IMAGE_EXTENSIONS, entry_is_for_job, job_records
 from shared.responses import build_rule_check
+from shared.social_profile import media_kinds
 
 JOB_KEY_RE = re.compile(r"job-\d{8}-\d{4}")
 POST_KEY_RE = re.compile(r"(job|video)-\d{8}-\d{4}")
@@ -49,3 +51,30 @@ def duplicate_checks(business_key: str, key: str, shas: set[str], *, platform: s
                          message=(f"photo already logged under {', '.join(others)}." if others else
                                   "No photo of the job is logged under another job.")),
     ]
+
+
+def post_key(profile: dict | None, payload: dict[str, Any], tool: str) -> str | None:
+    """The payload's postKey: required for a client that posts photo jobs, refused for any other."""
+    key = payload.get("postKey")
+    photo_jobs = profile is not None and "photo-jobs" in media_kinds(profile)
+    if key is None:
+        if photo_jobs:
+            raise scheduling.invalid(
+                "postKey is required for this business: pass the videoKey from social_find_new_jobs.", tool)
+        return None
+    if not photo_jobs:
+        raise scheduling.invalid("postKey is not used for this business.", tool)
+    if not POST_KEY_RE.fullmatch(str(key)):
+        raise scheduling.invalid(f"postKey {key!r} is not a videoKey (video-YYYYMMDD-HHMM).", tool)
+    return str(key)
+
+
+def video_checks(profile: dict | None, business_key: str, key: str | None, sha: str | None, text: str, *,
+                 platform: str, label: str) -> list[dict[str, Any]]:
+    """The video tools' extra rules: no blocked city in the text and, with a postKey, no duplicate post."""
+    checks = []
+    if profile is not None and profile.get("blockedCities"):
+        checks.append(check_blocked_cities(profile, text))
+    if key:
+        checks.extend(duplicate_checks(business_key, key, {sha}, platform=platform, label=label))
+    return checks

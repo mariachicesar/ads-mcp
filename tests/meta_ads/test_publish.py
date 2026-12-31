@@ -6,12 +6,12 @@ from datetime import datetime, timezone
 
 import pytest
 
-from shared import approval_store
+from shared import approval_store, social_ledger
 from shared.errors import AdsMcpError
 from shared.models import ToolRequest
 from tests.fake_s3 import fake_s3  # noqa: F401  (fixture)
 from tests.service_import import load_service_module
-from tests.social_fixtures import GOOD
+from tests.social_fixtures import GOOD, VIDEO_CAPTION
 
 publish = load_service_module("meta-ads", "tools.publish")
 
@@ -430,3 +430,87 @@ def test_only_the_ad_upload_needs_an_ad_account(reel_env, fake_s3, monkeypatch, 
     publish.list_scheduled_page_videos(_req({}), None)
     publish.upload_ad_video(_req({"filePath": str(_video(tmp_path)), "name": "V1"}), None)
     assert seen == [True, True, True, False]
+
+
+# ── post_key (photo-job clients) ─────────────────────────────────────────────
+
+
+VIDEO_TOOLS = ["schedule_page_reel", "schedule_page_video"]
+
+
+def _demo_payload(tmp_path, **extra):
+    f = _video(tmp_path, "PXL_20260425_004000000.mp4", b"clip")
+    return {"filePath": str(f), "scheduledTime": "2026-11-12T12:00:00", "description": VIDEO_CAPTION,
+            "postKey": "video-20260425-0040", **extra}
+
+
+def _demo_req(payload, approval_id=None):
+    return ToolRequest(businessKey="demo-client", approvalId=approval_id, payload=payload)
+
+
+@pytest.mark.parametrize("tool", VIDEO_TOOLS)
+def test_video_is_logged_under_its_post_key_and_not_offered_twice(tool, reel_env, fake_s3, demo_profile,
+                                                                  fixed_now, tmp_path):
+    demo_profile()
+    payload = _demo_payload(tmp_path)
+    dry = getattr(publish, tool)(_demo_req(payload), None)
+    assert all(c["passed"] for c in dry["ruleChecks"])
+    getattr(publish, tool)(_demo_req(payload, dry["approvalId"]), None)
+    assert list(social_ledger.load("demo-client")["songs"]) == ["video-20260425-0040"]
+    again = getattr(publish, tool)(_demo_req(payload), None)
+    assert "approvalId" not in again
+    assert not next(c for c in again["ruleChecks"] if c["rule"] == "job-not-queued")["passed"]
+
+
+@pytest.mark.parametrize("tool", VIDEO_TOOLS)
+def test_post_key_is_required_for_a_photo_job_client(tool, reel_env, demo_profile, fixed_now, tmp_path):
+    demo_profile()
+    payload = _demo_payload(tmp_path)
+    del payload["postKey"]
+    with pytest.raises(AdsMcpError, match="postKey"):
+        getattr(publish, tool)(_demo_req(payload), None)
+
+
+@pytest.mark.parametrize("tool", VIDEO_TOOLS)
+def test_blocked_city_blocks_a_page_video(tool, reel_env, fake_s3, demo_profile, fixed_now, tmp_path):
+    demo_profile()
+    caption = VIDEO_CAPTION.replace("Springfield", "Springfield and Capital City")
+    r = getattr(publish, tool)(_demo_req(_demo_payload(tmp_path, description=caption)), None)
+    assert "approvalId" not in r
+    assert not next(c for c in r["ruleChecks"] if c["rule"] == "blocked-city")["passed"]
+
+
+@pytest.mark.parametrize("tool", VIDEO_TOOLS)
+def test_post_key_needs_a_local_file(tool, reel_env, demo_profile, fixed_now, tmp_path):
+    demo_profile()                                  # a URL cannot be hashed or logged, so it could post twice
+    payload = _demo_payload(tmp_path, fileUrl="https://cdn.example/a.mp4")
+    del payload["filePath"]
+    with pytest.raises(AdsMcpError, match="filePath"):
+        getattr(publish, tool)(_demo_req(payload), None)
+
+
+@pytest.mark.parametrize("tool", VIDEO_TOOLS)
+def test_el_cuis_page_rules_and_log_key_are_unchanged(tool, reel_env, fake_s3, social_profile_dir,
+                                                      fixed_now, tmp_path):                        # El Cuis pin
+    payload = _sched(tmp_path, description=GOOD)
+    dry = getattr(publish, tool)(_req(payload), None)
+    assert [c["rule"] for c in dry["ruleChecks"]] == ["page-is-configured", "schedule-window", "caption-hook",
+                                                      "caption-https-link", "caption-hashtags", "caption-city", "phone"]
+    getattr(publish, tool)(_req(payload, dry["approvalId"]), None)
+    assert list(social_ledger.load("el-cuis")["songs"]) == ["a"]
+    with pytest.raises(AdsMcpError, match="postKey"):
+        getattr(publish, tool)(_req({**payload, "postKey": "video-20260425-0040"}), None)
+
+
+@pytest.mark.parametrize("name,fn", [("meta_ads_schedule_page_video", "schedule_page_video"),
+                                     ("meta_ads_schedule_page_reel", "schedule_page_reel"),
+                                     ("meta_ads_schedule_instagram_reel", "schedule_instagram_reel")])
+def test_mcp_video_tools_pass_post_key(name, fn, monkeypatch):
+    server = load_service_module("meta-ads", "mcp_server")
+    seen = []
+    monkeypatch.setattr(server, fn, lambda request, request_id: seen.append(request.payload) or {})
+    args = {"business_key": "demo-client", "scheduled_time": "2026-11-12T12:00:00", "file_path": "a.mp4",
+            ("caption" if "instagram" in name else "description"): "x"}
+    getattr(server, name)(**args)
+    getattr(server, name)(**args, post_key="video-20260425-0040")
+    assert "postKey" not in seen[0] and seen[1]["postKey"] == "video-20260425-0040"

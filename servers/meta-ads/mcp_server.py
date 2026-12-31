@@ -188,6 +188,10 @@ def meta_ads_upload_ad_video(
     return _run_tool("upload_ad_video", lambda: upload_ad_video(request, None))
 
 
+_POST_KEY = Annotated[str | None, Field(
+    description="The videoKey from social_find_new_jobs. Only for clients that post photo jobs.")]
+
+
 @mcp.tool()
 def meta_ads_schedule_page_video(
     business_key: _BK,
@@ -198,6 +202,7 @@ def meta_ads_schedule_page_video(
     title: Annotated[str | None, Field(description="Optional video title")] = None,
     page_id: _PAGE = None,
     approval_id: _APPROVAL = None,
+    post_key: _POST_KEY = None,
 ) -> dict:
     """Schedule a Facebook Page video post; Facebook publishes it at scheduled_time.
 
@@ -206,7 +211,7 @@ def meta_ads_schedule_page_video(
     """
     request = _write_request(business_key, approval_id, {
         "scheduledTime": scheduled_time, "description": description, "filePath": file_path,
-        "fileUrl": file_url, "title": title, "pageId": page_id,
+        "fileUrl": file_url, "title": title, "pageId": page_id, "postKey": post_key,
     })
     return _run_tool("schedule_page_video", lambda: schedule_page_video(request, None))
 
@@ -220,6 +225,7 @@ def meta_ads_schedule_page_reel(
     file_url: _FILE_URL = None,
     page_id: _PAGE = None,
     approval_id: _APPROVAL = None,
+    post_key: _POST_KEY = None,
 ) -> dict:
     """Schedule a Facebook Page Reel; Facebook publishes it at scheduled_time.
 
@@ -228,7 +234,7 @@ def meta_ads_schedule_page_reel(
     """
     request = _write_request(business_key, approval_id, {
         "scheduledTime": scheduled_time, "description": description, "filePath": file_path,
-        "fileUrl": file_url, "pageId": page_id,
+        "fileUrl": file_url, "pageId": page_id, "postKey": post_key,
     })
     return _run_tool("schedule_page_reel", lambda: schedule_page_reel(request, None))
 
@@ -247,6 +253,7 @@ def meta_ads_schedule_instagram_reel(
     scheduled_time: _WHEN,
     caption: Annotated[str, Field(description="Reel caption (max 2,200 characters, 30 hashtags)")],
     approval_id: _APPROVAL = None,
+    post_key: _POST_KEY = None,
 ) -> dict:
     """Schedule an Instagram Reel. The video is stored in S3 and a timer publishes it up to 30 minutes after scheduled_time.
 
@@ -254,7 +261,7 @@ def meta_ads_schedule_instagram_reel(
     Only call again with approval_id after the user explicitly approves.
     """
     request = _write_request(business_key, approval_id, {
-        "filePath": file_path, "scheduledTime": scheduled_time, "caption": caption,
+        "filePath": file_path, "scheduledTime": scheduled_time, "caption": caption, "postKey": post_key,
     })
     return _run_tool("schedule_instagram_reel", lambda: schedule_instagram_reel(request, None))
 

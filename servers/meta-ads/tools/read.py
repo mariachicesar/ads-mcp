@@ -257,7 +257,7 @@ def _recommend(by_hour: dict[int, int] | None) -> tuple[str, str]:
 
 def get_organic_insights(request: ToolRequest, request_id: str | None) -> dict:
     tool = "get_organic_insights"
-    config = load_meta_ads_config(business_key=request.businessKey, tool=tool)
+    config = load_meta_ads_config(business_key=request.businessKey, tool=tool, organic=True)
     try:
         days = int((request.payload or {}).get("days", 30))
     except (TypeError, ValueError):
