@@ -167,8 +167,11 @@ fresh dry run plus execute per platform.
 
 ## 10. RnR Electrician photo job posts
 
-RnR posts job photos, not videos. Follow `.claude/skills/schedule-rnr-posts/SKILL.md`.
-Only Google Business Profile is connected. Facebook and Instagram are not.
+RnR posts job photos, not videos. The flow runs through `.claude/skills/schedule-posts/SKILL.md`
+(`schedule-posts rnr-electrician`). Only Google Business Profile is connected. Facebook and
+Instagram stay off for RnR until the steps in `docs/META_CLIENT_ONBOARDING_RUNBOOK.md` are done.
+The local `meta-ads` server needs Pillow for photo posts. To add a client or a platform, see
+`docs/SOCIAL_CLIENT_ONBOARDING.md`.
 
 - Flow: `social_find_new_jobs` scans the Ready folder (`readyFolder` in
   `social/profiles/rnr-electrician.json`), `gbp_schedule_photo_post` dry-runs each job,
@@ -181,6 +184,13 @@ Only Google Business Profile is connected. Facebook and Instagram are not.
 - A photo queue entry holds its text in `postText`, not `summary`. An older runner fails on it
   (`KeyError: 'summary'`) and posts nothing. The job then stays logged as queued, and there is
   no tool yet to release it. So deploy first.
+- Deploy order: `shared/` goes to EC2 before or together with `scripts/run-scheduled-social.py`,
+  and an import check of the runner is run on EC2 before the next timer tick (the command is in
+  `docs/SOCIAL_CLIENT_ONBOARDING.md` section 5). A runner that loads an old
+  `shared/runtime_config.py` fails every Instagram Reel.
+- Known gap: if the response to the last call of a Facebook video or Facebook Reel upload is lost,
+  the post is marked failed and offered again, although it may be live. Check the Page by hand
+  before rescheduling such a video.
 
 **EC2 checklist before the first real RnR post.** A matching runner hash is not enough. The
 user confirms all of these on EC2:

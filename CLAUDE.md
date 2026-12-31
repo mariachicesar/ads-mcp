@@ -114,6 +114,7 @@ Infrastructure requirements:
 | `docs/WORKFLOW_RUNS.md` | Phase 3 multi-step workflow run architecture |
 | `docs/CREDENTIALS_AND_TROUBLESHOOTING.md` | Where credentials live (Secrets Manager only), config resolution order, known failure modes, pre-flight checklist for social posting |
 | `docs/META_CLIENT_ONBOARDING_RUNBOOK.md` | Connecting a client to Meta. One agency System User token serves every client; a client's Facebook Page and Instagram are connected by assigning them to that System User, not by a new login or app |
+| `docs/SOCIAL_CLIENT_ONBOARDING.md` | Adding a client to social posting: client file, secrets, profile keys, brand file, deploy checklist |
 
 ---
 
