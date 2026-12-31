@@ -36,6 +36,7 @@ from tools.read import (
 from tools.write import create_ad, create_adset, create_campaign, update_adset_schedule, update_budget, update_status
 from tools.publish import list_scheduled_page_videos, schedule_page_reel, schedule_page_video, upload_ad_video
 from tools.instagram import cancel_scheduled_social, list_scheduled_social, schedule_instagram_reel
+from tools.photo_post import schedule_photo_post
 
 mcp = FastMCP(
     name="meta-ads",
@@ -259,11 +260,38 @@ def meta_ads_schedule_instagram_reel(
 
 
 @mcp.tool()
+def meta_ads_schedule_photo_post(
+    business_key: _BK,
+    platform: Annotated[str, Field(description="facebook or instagram")],
+    job_key: Annotated[str, Field(description="Job key, job-YYYYMMDD-HHMM")],
+    files: Annotated[list[str], Field(description="1 to 10 local photo paths (.jpg, .jpeg, .png) in post order, cover first")],
+    scheduled_time: _WHEN,
+    caption: Annotated[str, Field(description="Post text with no link in it (max 2,200 characters; Instagram also max 30 hashtags)")],
+    link: Annotated[str | None, Field(description="Facebook only: https link to the business site, added under the caption")] = None,
+    job_city: Annotated[str | None, Field(description="City of the job; must be a service city")] = None,
+    job_files: Annotated[list[str] | None, Field(description="Every photo of the job, for the posting log; defaults to files")] = None,
+    approval_id: _APPROVAL = None,
+) -> dict:
+    """Schedule a photo job post to Facebook (multi-photo) or Instagram (single image or carousel).
+
+    The photos are stored in S3 and a timer publishes the post up to 30 minutes after scheduled_time.
+
+    IMPORTANT: Call without approval_id first. The dry run returns photoPaths, the prepared photos:
+    show them to the user with the text. Only call again with approval_id after the user explicitly approves.
+    """
+    request = _write_request(business_key, approval_id, {
+        "platform": platform, "jobKey": job_key, "files": files, "scheduledTime": scheduled_time,
+        "caption": caption, "link": link, "jobCity": job_city, "jobFiles": job_files,
+    })
+    return _run_tool("schedule_photo_post", lambda: schedule_photo_post(request, None))
+
+
+@mcp.tool()
 def meta_ads_list_scheduled_social(
     business_key: _BK,
     states: Annotated[list[str] | None, Field(description="Queue states to include: pending, processing, done, failed, cancelled (default pending, processing, failed)")] = None,
 ) -> dict:
-    """List queued Instagram/TikTok posts (S3 queue), with their state and Pacific time."""
+    """List every queued post of the business (S3 queue, any platform, videos and photos), with state and Pacific time."""
     request = ToolRequest(businessKey=business_key, payload={"states": states} if states else {})
     return _run_tool("list_scheduled_social", lambda: list_scheduled_social(request, None))
 
@@ -274,7 +302,7 @@ def meta_ads_cancel_scheduled_social(
     entry_id: Annotated[str, Field(description="Queue entry id from meta_ads_list_scheduled_social")],
     approval_id: _APPROVAL = None,
 ) -> dict:
-    """Cancel a pending queued Instagram/TikTok post.
+    """Cancel any pending queued post of the business (any platform, video or photo).
 
     IMPORTANT: Call without approval_id first and show the dry-run preview.
     Only call again with approval_id after the user explicitly approves.
